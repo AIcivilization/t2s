@@ -175,6 +175,9 @@ struct ResourceLibraryView: View {
                             },
                             previewAction: {
                                 store.previewSystemVoice(item.option)
+                            },
+                            stopPreviewAction: {
+                                store.stopPreview()
                             }
                         )
                     }
@@ -196,6 +199,9 @@ struct ResourceLibraryView: View {
                         },
                         previewAction: {
                             store.previewBuiltInVoice(profile)
+                        },
+                        stopPreviewAction: {
+                            store.stopPreview()
                         }
                     )
                 }
@@ -216,6 +222,9 @@ struct ResourceLibraryView: View {
                         },
                         previewAction: {
                             store.previewBuiltInVoice(profile)
+                        },
+                        stopPreviewAction: {
+                            store.stopPreview()
                         }
                     )
                 }
@@ -325,6 +334,7 @@ private struct BuiltInVoiceRow: View {
     let showsPreview: Bool
     let selectAction: () -> Void
     let previewAction: () -> Void
+    let stopPreviewAction: () -> Void
 
     private var isFemale: Bool {
         profile.modelVersion.contains("zf_") || profile.modelVersion.contains("af_") || profile.modelVersion.contains("bf_")
@@ -379,14 +389,25 @@ private struct BuiltInVoiceRow: View {
             .buttonStyle(.plain)
 
             if showsPreview {
-                Button(action: previewAction) {
-                    Image(systemName: "play.circle.fill")
-                        .font(.system(size: 24))
-                        .foregroundStyle(RCColor.accent)
-                        .frame(width: 36, height: 36)
+                HStack(spacing: 2) {
+                    Button(action: previewAction) {
+                        Image(systemName: "play.circle.fill")
+                            .font(.system(size: 24))
+                            .foregroundStyle(RCColor.accent)
+                            .frame(width: 32, height: 36)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("试听\(profile.name)")
+
+                    Button(action: stopPreviewAction) {
+                        Image(systemName: "stop.circle.fill")
+                            .font(.system(size: 24))
+                            .foregroundStyle(RCColor.fgSecondary)
+                            .frame(width: 32, height: 36)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("停止试听\(profile.name)")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("试听\(profile.name)")
             }
         }
         .padding(.vertical, 4)
@@ -399,6 +420,7 @@ private struct SystemVoiceRow: View {
     let isSelected: Bool
     let selectAction: () -> Void
     let previewAction: () -> Void
+    let stopPreviewAction: () -> Void
 
     var body: some View {
         HStack(spacing: RCSpacing.m) {
@@ -443,14 +465,25 @@ private struct SystemVoiceRow: View {
             }
             .buttonStyle(.plain)
 
-            Button(action: previewAction) {
-                Image(systemName: "play.circle.fill")
-                    .font(.system(size: 24))
-                    .foregroundStyle(RCColor.accent)
-                    .frame(width: 36, height: 36)
+            HStack(spacing: 2) {
+                Button(action: previewAction) {
+                    Image(systemName: "play.circle.fill")
+                        .font(.system(size: 24))
+                        .foregroundStyle(RCColor.accent)
+                        .frame(width: 32, height: 36)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("试听\(title)")
+
+                Button(action: stopPreviewAction) {
+                    Image(systemName: "stop.circle.fill")
+                        .font(.system(size: 24))
+                        .foregroundStyle(RCColor.fgSecondary)
+                        .frame(width: 32, height: 36)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("停止试听\(title)")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("试听\(title)")
         }
         .padding(.vertical, 4)
     }
