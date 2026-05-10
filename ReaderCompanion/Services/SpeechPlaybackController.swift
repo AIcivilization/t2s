@@ -45,7 +45,8 @@ final class SpeechPlaybackController: NSObject, AVSpeechSynthesizerDelegate {
         rate: Double,
         language: String,
         speakerId: Int = 0,
-        systemVoiceIdentifier: String? = nil
+        systemVoiceIdentifier: String? = nil,
+        forceSystemVoice: Bool = false
     ) {
         stop()
         playbackGeneration += 1
@@ -59,7 +60,7 @@ final class SpeechPlaybackController: NSObject, AVSpeechSynthesizerDelegate {
 
         // Prefer sherpa-onnx only when no explicit iOS system voice is selected.
         // If the user assigns an AVSpeechSynthesisVoice, honor that voice exactly.
-        useSherpa = sherpaTTS?.isAvailable == true && voiceIdentifier == nil
+        useSherpa = sherpaTTS?.isAvailable == true && voiceIdentifier == nil && !forceSystemVoice
         speakCurrent()
     }
 

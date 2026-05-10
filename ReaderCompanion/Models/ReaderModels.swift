@@ -50,6 +50,35 @@ struct VoiceProfile: Identifiable, Codable, Equatable {
     var createdAt: Date
     var hasConsent: Bool
     var modelState: VoiceModelState
+
+    static let systemFemale = VoiceProfile(
+        id: UUID(uuidString: "00000000-0000-0000-0000-00000000F001")!,
+        name: "系统女声",
+        sourceType: .recording,
+        referenceFileName: "",
+        referenceFingerprint: "system-female",
+        referenceText: nil,
+        modelVersion: "ios-system-female",
+        createdAt: Date(timeIntervalSince1970: 0),
+        hasConsent: true,
+        modelState: .ready
+    )
+
+    static let systemMale = VoiceProfile(
+        id: UUID(uuidString: "00000000-0000-0000-0000-00000000F002")!,
+        name: "系统男声",
+        sourceType: .recording,
+        referenceFileName: "",
+        referenceFingerprint: "system-male",
+        referenceText: nil,
+        modelVersion: "ios-system-male",
+        createdAt: Date(timeIntervalSince1970: 0),
+        hasConsent: true,
+        modelState: .ready
+    )
+
+    static let systemNarrator = systemFemale
+
     // MARK: - Kokoro v1.1 Speaker Catalog
 
     /// All Kokoro v1.1 Chinese speakers (zf_ = female, zm_ = male)
@@ -85,6 +114,9 @@ struct VoiceProfile: Identifiable, Codable, Equatable {
         return UUID(uuidString: uuid)!
     }
 
+    static let legacySystemFemaleID = uuidForSpeaker(45)
+    static let legacySystemMaleID = uuidForSpeaker(49)
+
     static func makeKokoroProfile(sid: Int, code: String, name: String, gender: String) -> VoiceProfile {
         VoiceProfile(
             id: uuidForSpeaker(sid),
@@ -101,7 +133,7 @@ struct VoiceProfile: Identifiable, Codable, Equatable {
     }
 
     static let builtInProfiles: [VoiceProfile] = {
-        var profiles: [VoiceProfile] = []
+        var profiles: [VoiceProfile] = [systemFemale, systemMale]
         for s in kokoroChineseSpeakers {
             profiles.append(makeKokoroProfile(sid: s.id, code: s.code, name: s.name, gender: s.gender))
         }
@@ -110,11 +142,6 @@ struct VoiceProfile: Identifiable, Codable, Equatable {
         }
         return profiles
     }()
-
-    /// Default voice used when none is explicitly selected
-    static let systemFemale = builtInProfiles.first!   // 小贝
-    static let systemMale = builtInProfiles.first(where: { $0.modelVersion.contains("zm_") }) ?? systemFemale
-    static let systemNarrator = systemFemale
 
     /// Extract the Kokoro speaker ID (0-102) from the fingerprint.
     var kokoroSpeakerId: Int? {
@@ -227,6 +254,7 @@ struct PlaybackSession: Codable, Equatable {
     var voiceProfileID: UUID?
     var systemFemaleVoiceIdentifier: String?
     var systemMaleVoiceIdentifier: String?
+    var voiceSelectionVersion: Int?
     var paragraphIndex: Int
     var rate: Double
     var status: PlaybackStatus
@@ -238,6 +266,7 @@ struct PlaybackSession: Codable, Equatable {
         voiceProfileID: VoiceProfile.systemNarrator.id,
         systemFemaleVoiceIdentifier: nil,
         systemMaleVoiceIdentifier: nil,
+        voiceSelectionVersion: 2,
         paragraphIndex: 0,
         rate: 1.0,
         status: .idle,

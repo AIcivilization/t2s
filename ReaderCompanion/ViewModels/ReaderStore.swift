@@ -51,6 +51,7 @@ final class ReaderStore: ObservableObject {
             refreshSystemVoiceOptions()
             documents = try await persistence.loadDocuments()
             session = try await persistence.loadSession()
+            migrateVoiceSelectionIfNeeded()
             try await seedBundledDocumentsIfNeeded()
 
             if selectedVoiceIDIsMissing {
@@ -196,7 +197,8 @@ final class ReaderStore: ObservableObject {
             rate: session.rate,
             language: inferLanguage(from: document.extractedText),
             speakerId: selectedVoice.kokoroSpeakerId ?? 0,
-            systemVoiceIdentifier: selectedSystemVoiceIdentifier ?? selectedVoice.systemVoiceIdentifier
+            systemVoiceIdentifier: selectedSystemVoiceIdentifier ?? selectedVoice.systemVoiceIdentifier,
+            forceSystemVoice: selectedVoiceIsSystemProfile
         )
     }
 
@@ -324,9 +326,31 @@ final class ReaderStore: ObservableObject {
     }
 
     private var selectedSystemVoiceIdentifier: String? {
-        selectedVoice.id == VoiceProfile.systemMale.id
-            ? session.systemMaleVoiceIdentifier
-            : session.systemFemaleVoiceIdentifier
+        if selectedVoice.id == VoiceProfile.systemMale.id {
+            return session.systemMaleVoiceIdentifier
+        }
+        if selectedVoice.id == VoiceProfile.systemFemale.id {
+            return session.systemFemaleVoiceIdentifier
+        }
+        return nil
+    }
+
+    private var selectedVoiceIsSystemProfile: Bool {
+        selectedVoice.id == VoiceProfile.systemMale.id || selectedVoice.id == VoiceProfile.systemFemale.id
+    }
+
+    private func migrateVoiceSelectionIfNeeded() {
+        guard session.voiceSelectionVersion != 2 else { return }
+
+        if session.voiceProfileID == VoiceProfile.legacySystemFemaleID,
+           session.systemFemaleVoiceIdentifier != nil {
+            session.voiceProfileID = VoiceProfile.systemFemale.id
+        } else if session.voiceProfileID == VoiceProfile.legacySystemMaleID,
+                  session.systemMaleVoiceIdentifier != nil {
+            session.voiceProfileID = VoiceProfile.systemMale.id
+        }
+
+        session.voiceSelectionVersion = 2
     }
 
     private func refreshSystemVoiceOptions() {
