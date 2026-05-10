@@ -1,0 +1,405 @@
+import AVFoundation
+import Foundation
+import SwiftUI
+
+@MainActor
+final class ReaderStore: ObservableObject {
+    @Published private(set) var documents: [ReadableDocument] = []
+    @Published private(set) var voices: [VoiceProfile] = VoiceProfile.builtInProfiles
+    @Published private(set) var systemVoiceOptions: [SystemSpeechVoiceOption] = []
+    @Published var session: PlaybackSession = .empty
+    @Published var avatarLevel: Double = 0
+    @Published var isBusy = false
+    @Published var userMessage: String?
+
+    private let persistence = PersistenceStore()
+    private let extractor = DocumentTextExtractor()
+    private let playback = SpeechPlaybackController()
+    private let previewSynthesizer = AVSpeechSynthesizer()
+
+    init() {
+        playback.onStatusChange = { [weak self] status, message in
+            guard let self else { return }
+            self.session.status = status
+            self.session.lastErrorMessage = message
+            if status == .failed, let message {
+                self.userMessage = message
+            }
+            Task { try? await self.persistence.saveSession(self.session) }
+        }
+
+        playback.onParagraphChange = { [weak self] index in
+            guard let self else { return }
+            self.session.paragraphIndex = index
+            self.updateProgress(forParagraph: index)
+            Task {
+                try? await self.persistence.saveSession(self.session)
+                try? await self.persistence.saveDocuments(self.documents)
+            }
+        }
+
+        playback.onAudioLevelChange = { [weak self] level in
+            self?.avatarLevel = level
+        }
+    }
+
+    func bootstrap() async {
+        do {
+            try await persistence.prepare()
+            voices = VoiceProfile.builtInProfiles
+            refreshSystemVoiceOptions()
+            documents = try await persistence.loadDocuments()
+            session = try await persistence.loadSession()
+            try await seedBundledDocumentsIfNeeded()
+
+            if selectedVoiceIDIsMissing {
+                session.voiceProfileID = VoiceProfile.systemFemale.id
+            }
+
+            if session.currentDocumentID == nil {
+                session.currentDocumentID = documents.first?.id
+            }
+
+            if session.status == .loading || session.status == .playing {
+                session.status = .idle
+                session.lastErrorMessage = nil
+            }
+            session.rate = 1.0
+
+            try await persistence.saveSession(session)
+            try await persistence.saveVoices([])
+        } catch {
+            userMessage = error.localizedDescription
+        }
+    }
+
+    var selectedDocument: ReadableDocument? {
+        guard let id = session.currentDocumentID else { return documents.first }
+        return documents.first { $0.id == id } ?? documents.first
+    }
+
+    var selectedVoice: VoiceProfile {
+        voices.first { $0.id == session.voiceProfileID } ?? VoiceProfile.systemFemale
+    }
+
+    func importDocument(from url: URL) async {
+        await runBusy {
+            let document = try await self.extractor.extractDocument(from: url)
+            self.documents.insert(document, at: 0)
+            self.session.currentDocumentID = document.id
+            self.session.paragraphIndex = 0
+            try await self.persistence.saveDocuments(self.documents)
+            try await self.persistence.saveSession(self.session)
+            self.userMessage = "已导入 \(document.title)"
+        }
+    }
+
+    func selectDocument(_ document: ReadableDocument) {
+        session.currentDocumentID = document.id
+        session.paragraphIndex = Int(document.readingProgress * Double(max(document.paragraphs.count - 1, 0)))
+        Task { try? await persistence.saveSession(session) }
+    }
+
+    func selectVoice(_ voice: VoiceProfile) {
+        guard voice.isSystemVoice else { return }
+        let shouldRestartPlayback = session.status == .playing
+        session.voiceProfileID = voice.id
+
+        if shouldRestartPlayback {
+            playback.interrupt()
+            play()
+        }
+
+        Task { try? await persistence.saveSession(session) }
+    }
+
+    func setPresenterVoice(isMale: Bool) {
+        let targetID = isMale ? VoiceProfile.systemMale.id : VoiceProfile.systemFemale.id
+        guard session.voiceProfileID != targetID else { return }
+
+        let shouldRestartPlayback = session.status == .playing
+        session.voiceProfileID = targetID
+
+        if shouldRestartPlayback {
+            playback.interrupt()
+            play()
+        }
+
+        Task { try? await persistence.saveSession(session) }
+    }
+
+    func setRate(_ rate: Double) {
+        let shouldRestartPlayback = session.status == .playing
+        let shouldKeepPaused = session.status == .paused
+        session.rate = rate
+        if shouldRestartPlayback || shouldKeepPaused {
+            playback.interrupt()
+            if shouldRestartPlayback {
+                play()
+            } else {
+                session.status = .paused
+            }
+        }
+        Task { try? await persistence.saveSession(session) }
+    }
+
+    func seek(to progress: Double, resumeIfPlaying: Bool = false) {
+        guard let document = selectedDocument,
+              let documentIndex = documents.firstIndex(where: { $0.id == document.id }) else {
+            return
+        }
+
+        let paragraphs = max(document.paragraphs.count - 1, 0)
+        let clampedProgress = min(1, max(0, progress))
+        let paragraphIndex = paragraphs == 0 ? 0 : Int((clampedProgress * Double(paragraphs)).rounded())
+        session.currentDocumentID = document.id
+        session.paragraphIndex = min(max(paragraphIndex, 0), paragraphs)
+        documents[documentIndex].readingProgress = clampedProgress
+
+        if resumeIfPlaying {
+            play()
+        }
+
+        Task {
+            try? await persistence.saveDocuments(documents)
+            try? await persistence.saveSession(session)
+        }
+    }
+
+    func play() {
+        guard let document = selectedDocument else {
+            userMessage = "请先导入文档。"
+            return
+        }
+
+        guard !document.paragraphs.isEmpty else {
+            userMessage = "这本文档没有可朗读的文字。"
+            session.status = .failed
+            return
+        }
+
+        session.currentDocumentID = document.id
+        if selectedVoiceIDIsMissing {
+            session.voiceProfileID = VoiceProfile.systemFemale.id
+        }
+        if session.rate <= 0 {
+            session.rate = 1.0
+        }
+        session.status = .loading
+        session.lastErrorMessage = nil
+        userMessage = nil
+
+        playback.start(
+            paragraphs: document.paragraphs,
+            at: session.paragraphIndex,
+            rate: session.rate,
+            language: inferLanguage(from: document.extractedText),
+            speakerId: selectedVoice.kokoroSpeakerId ?? 0,
+            systemVoiceIdentifier: selectedSystemVoiceIdentifier ?? selectedVoice.systemVoiceIdentifier
+        )
+    }
+
+    func previewSystemVoice(_ option: SystemSpeechVoiceOption) {
+        playback.interrupt()
+        session.status = .idle
+        avatarLevel = 0
+        stopPreview()
+        configurePlaybackSession()
+
+        let utterance = AVSpeechUtterance(string: "你好，我是\(option.name)。现在为你试读一段中文小说。夜色渐深，窗外的风声慢慢安静下来。")
+        utterance.voice = AVSpeechSynthesisVoice(identifier: option.id)
+        previewSynthesizer.speak(utterance)
+    }
+
+    func stopPreview() {
+        previewSynthesizer.stopSpeaking(at: .immediate)
+    }
+
+    func assignSystemVoice(_ option: SystemSpeechVoiceOption, isMale: Bool) {
+        if isMale {
+            session.systemMaleVoiceIdentifier = option.id
+            session.voiceProfileID = VoiceProfile.systemMale.id
+        } else {
+            session.systemFemaleVoiceIdentifier = option.id
+            session.voiceProfileID = VoiceProfile.systemFemale.id
+        }
+
+        userMessage = "已设为\(isMale ? "男声" : "女声")：\(option.name)"
+        Task { try? await persistence.saveSession(session) }
+    }
+
+    func pause() {
+        playback.pause()
+    }
+
+    func resume() {
+        playback.resume()
+    }
+
+    func stop() {
+        playback.interrupt()
+        session.status = .idle
+        avatarLevel = 0
+        Task { try? await persistence.saveSession(session) }
+    }
+
+    func deleteDocument(_ document: ReadableDocument) {
+        documents.removeAll { $0.id == document.id }
+        if session.currentDocumentID == document.id {
+            session.currentDocumentID = documents.first?.id
+            session.paragraphIndex = 0
+        }
+        Task {
+            try? await persistence.saveDocuments(documents)
+            try? await persistence.saveSession(session)
+        }
+    }
+
+    func resetProgress(_ document: ReadableDocument) {
+        guard let index = documents.firstIndex(where: { $0.id == document.id }) else { return }
+        documents[index].readingProgress = 0
+        if session.currentDocumentID == document.id {
+            session.paragraphIndex = 0
+        }
+        Task {
+            try? await persistence.saveDocuments(documents)
+            try? await persistence.saveSession(session)
+        }
+    }
+
+    private func updateProgress(forParagraph index: Int) {
+        guard let documentID = session.currentDocumentID,
+              let documentIndex = documents.firstIndex(where: { $0.id == documentID }) else {
+            return
+        }
+
+        let count = max(documents[documentIndex].paragraphs.count - 1, 1)
+        documents[documentIndex].readingProgress = min(1, max(0, Double(index) / Double(count)))
+    }
+
+    private var selectedVoiceIDIsMissing: Bool {
+        guard let voiceProfileID = session.voiceProfileID else { return true }
+        return !VoiceProfile.builtInProfiles.contains { $0.id == voiceProfileID }
+    }
+
+    private var selectedSystemVoiceIdentifier: String? {
+        selectedVoice.id == VoiceProfile.systemMale.id
+            ? session.systemMaleVoiceIdentifier
+            : session.systemFemaleVoiceIdentifier
+    }
+
+    private func refreshSystemVoiceOptions() {
+        systemVoiceOptions = AVSpeechSynthesisVoice.speechVoices()
+            .filter { voice in
+                voice.language.hasPrefix("zh")
+            }
+            .map { voice in
+                SystemSpeechVoiceOption(
+                    id: voice.identifier,
+                    name: voice.name,
+                    language: voice.language,
+                    genderLabel: genderLabel(for: voice.gender),
+                    qualityLabel: qualityLabel(for: voice.quality)
+                )
+            }
+            .sorted { lhs, rhs in
+                voiceSortKey(lhs) < voiceSortKey(rhs)
+            }
+    }
+
+    private func configurePlaybackSession() {
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .default, options: [])
+        try? session.setActive(true)
+    }
+
+    private func voiceSortKey(_ option: SystemSpeechVoiceOption) -> String {
+        let languageRank: String
+        switch option.language {
+        case "zh-CN":
+            languageRank = "0"
+        case "zh-TW":
+            languageRank = "1"
+        case "zh-HK":
+            languageRank = "2"
+        default:
+            languageRank = "3"
+        }
+
+        let roleRank: String
+        switch option.genderLabel {
+        case "男声":
+            roleRank = "0"
+        case "女声":
+            roleRank = "1"
+        default:
+            roleRank = "2"
+        }
+
+        return "\(languageRank)-\(roleRank)-\(option.name)"
+    }
+
+    private func genderLabel(for gender: AVSpeechSynthesisVoiceGender) -> String {
+        switch gender {
+        case .male:
+            "男声"
+        case .female:
+            "女声"
+        default:
+            "未标记"
+        }
+    }
+
+    private func qualityLabel(for quality: AVSpeechSynthesisVoiceQuality) -> String {
+        switch quality {
+        case .premium:
+            "高质量"
+        case .enhanced:
+            "增强"
+        default:
+            "默认"
+        }
+    }
+
+    private func inferLanguage(from text: String) -> String {
+        if text.unicodeScalars.contains(where: { scalar in
+            (0x4E00...0x9FFF).contains(Int(scalar.value))
+        }) {
+            return "zh-CN"
+        }
+        return "en-US"
+    }
+
+    private func seedBundledDocumentsIfNeeded() async throws {
+        let sampleURLs = (Bundle.main.urls(forResourcesWithExtension: "epub", subdirectory: nil) ?? [])
+            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+
+        let missingSamples = sampleURLs.filter { url in
+            !documents.contains { $0.originalFileName == url.lastPathComponent }
+        }
+
+        guard !missingSamples.isEmpty else { return }
+
+        var seeded: [ReadableDocument] = []
+        for url in missingSamples {
+            seeded.append(try await extractor.extractDocument(from: url))
+        }
+
+        documents.append(contentsOf: seeded)
+        try await persistence.saveDocuments(documents)
+    }
+
+    private func runBusy(_ operation: @escaping () async throws -> Void) async {
+        isBusy = true
+        userMessage = nil
+        defer { isBusy = false }
+
+        do {
+            try await operation()
+        } catch {
+            userMessage = error.localizedDescription
+            session.status = .failed
+            session.lastErrorMessage = error.localizedDescription
+        }
+    }
+}

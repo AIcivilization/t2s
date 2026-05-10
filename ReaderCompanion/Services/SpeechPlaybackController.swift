@@ -1,0 +1,441 @@
+import AVFoundation
+import Foundation
+
+@MainActor
+final class SpeechPlaybackController: NSObject, AVSpeechSynthesizerDelegate {
+    var onStatusChange: ((PlaybackStatus, String?) -> Void)?
+    var onParagraphChange: ((Int) -> Void)?
+    var onAudioLevelChange: ((Double) -> Void)?
+
+    private let synthesizer = AVSpeechSynthesizer()
+    private struct SpeechChunk {
+        var text: String
+        var paragraphIndex: Int
+    }
+
+    private var chunks: [SpeechChunk] = []
+    private var currentIndex = 0
+    private var rate: Double = 1
+    private var speakerId: Int = 0
+    private var language = "zh-CN"
+    private var voiceIdentifier: String?
+
+    // sherpa-onnx TTS
+    private var sherpaTTS: SherpaTTSService?
+    private var audioPlayer: AVAudioPlayer?
+    private var useSherpa = false
+
+    // Prefetch: cache of pre-generated WAV URLs keyed by chunk index.
+    private var prefetchCache: [Int: URL] = [:]
+    private var prefetchTask: Task<Void, Never>?
+    private var synthesisTask: Task<Void, Never>?
+    private var playbackGeneration = 0
+    // How many chunks to pre-generate ahead while the current chunk is playing.
+    private let prefetchAhead = 4
+
+    override init() {
+        super.init()
+        synthesizer.delegate = self
+        sherpaTTS = SherpaTTSService()
+    }
+
+    func start(
+        paragraphs: [String],
+        at index: Int,
+        rate: Double,
+        language: String,
+        speakerId: Int = 0,
+        systemVoiceIdentifier: String? = nil
+    ) {
+        stop()
+        playbackGeneration += 1
+        clearPrefetchCache()
+        self.chunks = makeSpeechChunks(from: paragraphs, startingAt: index)
+        currentIndex = 0
+        self.rate = rate
+        self.speakerId = speakerId
+        self.language = language
+        voiceIdentifier = validVoiceIdentifier(systemVoiceIdentifier)
+
+        // Prefer sherpa-onnx if available
+        useSherpa = sherpaTTS?.isAvailable == true
+        speakCurrent()
+    }
+
+    func pause() {
+        if useSherpa {
+            audioPlayer?.pause()
+            onStatusChange?(.paused, nil)
+            onAudioLevelChange?(0)
+        } else {
+            guard synthesizer.isSpeaking else { return }
+            synthesizer.pauseSpeaking(at: .word)
+            onStatusChange?(.paused, nil)
+            onAudioLevelChange?(0)
+        }
+    }
+
+    func resume() {
+        if useSherpa {
+            audioPlayer?.play()
+            onStatusChange?(.playing, nil)
+            onAudioLevelChange?(0.35)
+        } else {
+            guard synthesizer.isPaused else { return }
+            synthesizer.continueSpeaking()
+            onStatusChange?(.playing, nil)
+            onAudioLevelChange?(0.35)
+        }
+    }
+
+    func stop() {
+        playbackGeneration += 1
+        synthesisTask?.cancel()
+        synthesisTask = nil
+        prefetchTask?.cancel()
+        prefetchTask = nil
+        audioPlayer?.stop()
+        audioPlayer = nil
+        synthesizer.stopSpeaking(at: .immediate)
+        onAudioLevelChange?(0)
+        onStatusChange?(.idle, nil)
+    }
+
+    func interrupt() {
+        playbackGeneration += 1
+        chunks = []
+        currentIndex = 0
+        voiceIdentifier = nil
+        synthesisTask?.cancel()
+        synthesisTask = nil
+        prefetchTask?.cancel()
+        prefetchTask = nil
+        clearPrefetchCache()
+        audioPlayer?.stop()
+        audioPlayer = nil
+        synthesizer.stopSpeaking(at: .immediate)
+        onAudioLevelChange?(0)
+        onStatusChange?(.idle, nil)
+    }
+
+    private func speakCurrent() {
+        guard !chunks.isEmpty, currentIndex < chunks.count else {
+            onStatusChange?(.idle, nil)
+            onAudioLevelChange?(0)
+            clearPrefetchCache()
+            return
+        }
+
+        let chunk = chunks[currentIndex]
+        let text = chunk.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else {
+            advance()
+            return
+        }
+
+        configurePlaybackSession()
+        onParagraphChange?(chunk.paragraphIndex)
+        onAudioLevelChange?(0.35)
+
+        if useSherpa {
+            onStatusChange?(.loading, nil)
+            speakWithSherpa(text: text)
+        } else {
+            onStatusChange?(.playing, nil)
+            speakWithSystem(text: text)
+        }
+    }
+
+    // MARK: - sherpa-onnx Path (with prefetch)
+
+    private func speakWithSherpa(text: String) {
+        let idx = currentIndex
+        let generation = playbackGeneration
+
+        synthesisTask?.cancel()
+        synthesisTask = Task {
+            let wavURL: URL?
+            let startedAt = Date()
+
+            // Check if we already have a prefetched result
+            if let cached = prefetchCache[idx] {
+                wavURL = cached
+                prefetchCache.removeValue(forKey: idx)
+            } else {
+                // Generate synchronously (first paragraph or cache miss)
+                let speed = Float(min(2.0, max(0.5, rate)))
+                wavURL = await sherpaTTS?.synthesize(text: text, speed: speed, speakerId: speakerId)
+            }
+
+            let elapsed = Date().timeIntervalSince(startedAt)
+            guard !Task.isCancelled, generation == playbackGeneration else {
+                if let wavURL {
+                    try? FileManager.default.removeItem(at: wavURL)
+                }
+                return
+            }
+
+            guard let url = wavURL else {
+                // Fallback to system voice if sherpa fails
+                print("[SpeechPlayback] sherpa-onnx generation failed, falling back to system voice.")
+                useSherpa = false
+                onStatusChange?(.playing, nil)
+                speakWithSystem(text: text)
+                return
+            }
+
+            do {
+                let player = try AVAudioPlayer(contentsOf: url)
+                player.delegate = self
+                player.prepareToPlay()
+                guard player.duration > 0.1 else {
+                    try? FileManager.default.removeItem(at: url)
+                    print("[SpeechPlayback] Generated audio is too short, falling back to system voice.")
+                    useSherpa = false
+                    onStatusChange?(.playing, nil)
+                    speakWithSystem(text: text)
+                    return
+                }
+
+                audioPlayer = player
+                let didPlay = player.play()
+                guard didPlay else {
+                    try? FileManager.default.removeItem(at: url)
+                    print("[SpeechPlayback] AVAudioPlayer did not start, falling back to system voice.")
+                    useSherpa = false
+                    onStatusChange?(.playing, nil)
+                    speakWithSystem(text: text)
+                    return
+                }
+
+                onStatusChange?(.playing, nil)
+                print("[SpeechPlayback] sherpa started sid=\(speakerId), duration=\(player.duration), generationTime=\(elapsed)")
+
+                // Start prefetching upcoming paragraphs while this one plays
+                startPrefetch(from: idx + 1)
+            } catch {
+                print("[SpeechPlayback] AVAudioPlayer error: \(error), falling back to system voice.")
+                useSherpa = false
+                onStatusChange?(.playing, nil)
+                speakWithSystem(text: text)
+            }
+        }
+    }
+
+    // MARK: - Prefetch
+
+    /// Pre-generate audio for the next N paragraphs in the background.
+    private func startPrefetch(from startIndex: Int) {
+        prefetchTask?.cancel()
+
+        let endIndex = min(startIndex + prefetchAhead, chunks.count)
+        guard startIndex < endIndex else { return }
+
+        // Capture what we need for the detached task
+        let texts: [(Int, String)] = (startIndex..<endIndex).compactMap { i in
+            // Skip if already cached
+            guard prefetchCache[i] == nil else { return nil }
+            let t = chunks[i].text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !t.isEmpty else { return nil }
+            return (i, t)
+        }
+
+        guard !texts.isEmpty, let tts = sherpaTTS else { return }
+        let speed = Float(min(2.0, max(0.5, rate)))
+        let sid = speakerId
+
+        prefetchTask = Task {
+            for (i, text) in texts {
+                // Check cancellation between each generation
+                guard !Task.isCancelled else { return }
+
+                if let url = await tts.synthesize(text: text, speed: speed, speakerId: sid) {
+                    // Store result back on main actor
+                    guard !Task.isCancelled else { return }
+                    self.prefetchCache[i] = url
+                }
+            }
+        }
+    }
+
+    /// Remove all cached WAV files and clear the cache dictionary.
+    private func clearPrefetchCache() {
+        let fm = FileManager.default
+        for (_, url) in prefetchCache {
+            try? fm.removeItem(at: url)
+        }
+        prefetchCache.removeAll()
+    }
+
+    // MARK: - System Voice Path
+
+    private func speakWithSystem(text: String) {
+        let utterance = AVSpeechUtterance(string: text)
+        utterance.voice = selectedVoice()
+        if abs(rate - 1.0) > 0.01 {
+            utterance.rate = Float(min(2.0, max(0.5, rate))) * AVSpeechUtteranceDefaultSpeechRate
+        }
+        synthesizer.speak(utterance)
+    }
+
+    private func configurePlaybackSession() {
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .default, options: [])
+        try? session.setActive(true)
+    }
+
+    private func selectedVoice() -> AVSpeechSynthesisVoice? {
+        if let voiceIdentifier,
+           let voice = AVSpeechSynthesisVoice(identifier: voiceIdentifier) {
+            return voice
+        }
+
+        // Pick the best available voice: premium > enhanced > default
+        let candidates = AVSpeechSynthesisVoice.speechVoices()
+            .filter { $0.language == language }
+
+        if let premium = candidates.first(where: { $0.quality == .premium }) {
+            return premium
+        }
+        if let enhanced = candidates.first(where: { $0.quality == .enhanced }) {
+            return enhanced
+        }
+
+        return candidates.first
+            ?? AVSpeechSynthesisVoice(language: language)
+            ?? AVSpeechSynthesisVoice(language: "zh-CN")
+            ?? AVSpeechSynthesisVoice(language: "en-US")
+    }
+
+    private func validVoiceIdentifier(_ identifier: String?) -> String? {
+        guard let identifier,
+              !identifier.hasPrefix("system-"),
+              !identifier.hasPrefix("sherpa-"),
+              AVSpeechSynthesisVoice(identifier: identifier) != nil else {
+            return nil
+        }
+
+        return identifier
+    }
+
+    private func advance() {
+        // Clean up the WAV file for the chunk we just finished.
+        if let oldURL = prefetchCache.removeValue(forKey: currentIndex) {
+            try? FileManager.default.removeItem(at: oldURL)
+        }
+        currentIndex += 1
+        speakCurrent()
+    }
+
+    private func makeSpeechChunks(from paragraphs: [String], startingAt index: Int) -> [SpeechChunk] {
+        let start = min(max(index, 0), max(paragraphs.count - 1, 0))
+        let targetCharacters = 220
+        let maximumCharacters = 360
+        var result: [SpeechChunk] = []
+        var buffer = ""
+        var bufferStartIndex: Int?
+
+        func flush() {
+            let text = buffer.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty, let paragraphIndex = bufferStartIndex else { return }
+            result.append(SpeechChunk(text: text, paragraphIndex: paragraphIndex))
+            buffer = ""
+            bufferStartIndex = nil
+        }
+
+        for paragraphIndex in start..<paragraphs.count {
+            let paragraph = paragraphs[paragraphIndex].trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !paragraph.isEmpty else { continue }
+
+            if paragraph.count >= maximumCharacters {
+                flush()
+                result.append(contentsOf: splitLongParagraph(paragraph, paragraphIndex: paragraphIndex, maximumCharacters: maximumCharacters))
+                continue
+            }
+
+            if bufferStartIndex == nil {
+                bufferStartIndex = paragraphIndex
+            }
+
+            let separator = buffer.isEmpty ? "" : "\n"
+            let proposedCount = buffer.count + separator.count + paragraph.count
+            if !buffer.isEmpty, buffer.count >= targetCharacters || proposedCount > maximumCharacters {
+                flush()
+                bufferStartIndex = paragraphIndex
+                buffer = paragraph
+            } else {
+                buffer += separator + paragraph
+            }
+        }
+
+        flush()
+        return result
+    }
+
+    private func splitLongParagraph(_ paragraph: String, paragraphIndex: Int, maximumCharacters: Int) -> [SpeechChunk] {
+        let separators = CharacterSet(charactersIn: "。！？!?；;")
+        var result: [SpeechChunk] = []
+        var buffer = ""
+
+        for scalar in paragraph.unicodeScalars {
+            buffer.unicodeScalars.append(scalar)
+            let isSentenceEnd = separators.contains(scalar)
+            if buffer.count >= maximumCharacters || (buffer.count >= maximumCharacters / 2 && isSentenceEnd) {
+                let text = buffer.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !text.isEmpty {
+                    result.append(SpeechChunk(text: text, paragraphIndex: paragraphIndex))
+                }
+                buffer = ""
+            }
+        }
+
+        let remainder = buffer.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !remainder.isEmpty {
+            result.append(SpeechChunk(text: remainder, paragraphIndex: paragraphIndex))
+        }
+
+        return result
+    }
+
+    // MARK: - AVSpeechSynthesizerDelegate
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        Task { @MainActor in
+            advance()
+        }
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        Task { @MainActor in
+            onAudioLevelChange?(0)
+        }
+    }
+
+    nonisolated func speechSynthesizer(
+        _ synthesizer: AVSpeechSynthesizer,
+        willSpeakRangeOfSpeechString characterRange: NSRange,
+        utterance: AVSpeechUtterance
+    ) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            onAudioLevelChange?(0.28 + min(0.52, Double(characterRange.length) / 10.0))
+        }
+    }
+}
+
+// MARK: - AVAudioPlayerDelegate (for sherpa-onnx WAV playback)
+
+extension SpeechPlaybackController: AVAudioPlayerDelegate {
+    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        Task { @MainActor in
+            advance()
+        }
+    }
+
+    nonisolated func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: (any Error)?) {
+        Task { @MainActor in
+            print("[SpeechPlayback] Audio decode error: \(error?.localizedDescription ?? "unknown")")
+            advance()
+        }
+    }
+}

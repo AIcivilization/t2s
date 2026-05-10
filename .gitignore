@@ -1,0 +1,29 @@
+.DS_Store
+
+# Xcode / Swift build output
+DerivedData/
+build/
+.build/
+*.xcuserstate
+*.xcuserdata/
+*.moved-aside
+
+# Local dependency/build caches
+.build-tmp/
+.sherpa-build/
+venv/
+
+# AI TTS model files are intentionally not uploaded.
+# See ReaderCompanion/Resources/SherpaModels/README.md.
+ReaderCompanion/Resources/SherpaModels/*
+!ReaderCompanion/Resources/SherpaModels/README.md
+
+# Local test books are not uploaded to public GitHub.
+ReaderCompanion/Resources/*.epub
+
+# Local AI runtime frameworks are intentionally not uploaded because
+# onnxruntime static libraries exceed GitHub's normal file limit.
+# See Frameworks/README.md.
+Frameworks/onnxruntime.xcframework/
+Frameworks/sherpa-onnx.xcframework/
+!Frameworks/README.md
