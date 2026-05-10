@@ -89,6 +89,14 @@ struct AvatarStagePage: View {
                         .font(.rcFootnote)
                         .foregroundStyle(.white.opacity(0.74))
                         .lineLimit(1)
+
+                    Text(stageCaption)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.78))
+                        .lineLimit(4)
+                        .lineSpacing(3)
+                        .contentTransition(.opacity)
+                        .animation(.easeInOut(duration: 0.16), value: stageCaption)
                 }
 
                 Spacer(minLength: RCSpacing.m)
@@ -145,6 +153,23 @@ struct AvatarStagePage: View {
         case .paused: "已暂停"
         case .failed: "需要处理"
         }
+    }
+
+    private var stageCaption: String {
+        if let liveCaption = store.liveCaptionSnippet {
+            return liveCaption
+        }
+
+        guard let document = store.selectedDocument else {
+            return "字幕会跟随朗读显示"
+        }
+
+        let paragraphs = document.paragraphs
+        guard paragraphs.indices.contains(store.session.paragraphIndex) else {
+            return paragraphs.first ?? "字幕会跟随朗读显示"
+        }
+
+        return paragraphs[store.session.paragraphIndex]
     }
 
     private var primaryTitle: String {

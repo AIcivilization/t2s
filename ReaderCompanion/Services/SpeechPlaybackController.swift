@@ -6,6 +6,7 @@ final class SpeechPlaybackController: NSObject, AVSpeechSynthesizerDelegate {
     var onStatusChange: ((PlaybackStatus, String?) -> Void)?
     var onParagraphChange: ((Int) -> Void)?
     var onAudioLevelChange: ((Double) -> Void)?
+    var onCaptionChange: ((String, Int) -> Void)?
 
     private let synthesizer = AVSpeechSynthesizer()
     private struct SpeechChunk {
@@ -29,6 +30,7 @@ final class SpeechPlaybackController: NSObject, AVSpeechSynthesizerDelegate {
     private var prefetchCache: [Int: URL] = [:]
     private var prefetchTask: Task<Void, Never>?
     private var synthesisTask: Task<Void, Never>?
+    private var captionTask: Task<Void, Never>?
     private var playbackGeneration = 0
     // How many chunks to pre-generate ahead while the current chunk is playing.
     private let prefetchAhead = 4
@@ -94,12 +96,15 @@ final class SpeechPlaybackController: NSObject, AVSpeechSynthesizerDelegate {
         playbackGeneration += 1
         synthesisTask?.cancel()
         synthesisTask = nil
+        captionTask?.cancel()
+        captionTask = nil
         prefetchTask?.cancel()
         prefetchTask = nil
         audioPlayer?.stop()
         audioPlayer = nil
         synthesizer.stopSpeaking(at: .immediate)
         onAudioLevelChange?(0)
+        onCaptionChange?("", 0)
         onStatusChange?(.idle, nil)
     }
 
@@ -110,6 +115,8 @@ final class SpeechPlaybackController: NSObject, AVSpeechSynthesizerDelegate {
         voiceIdentifier = nil
         synthesisTask?.cancel()
         synthesisTask = nil
+        captionTask?.cancel()
+        captionTask = nil
         prefetchTask?.cancel()
         prefetchTask = nil
         clearPrefetchCache()
@@ -117,6 +124,7 @@ final class SpeechPlaybackController: NSObject, AVSpeechSynthesizerDelegate {
         audioPlayer = nil
         synthesizer.stopSpeaking(at: .immediate)
         onAudioLevelChange?(0)
+        onCaptionChange?("", 0)
         onStatusChange?(.idle, nil)
     }
 
@@ -124,6 +132,7 @@ final class SpeechPlaybackController: NSObject, AVSpeechSynthesizerDelegate {
         guard !chunks.isEmpty, currentIndex < chunks.count else {
             onStatusChange?(.idle, nil)
             onAudioLevelChange?(0)
+            onCaptionChange?("", 0)
             clearPrefetchCache()
             return
         }
@@ -138,6 +147,7 @@ final class SpeechPlaybackController: NSObject, AVSpeechSynthesizerDelegate {
         configurePlaybackSession()
         onParagraphChange?(chunk.paragraphIndex)
         onAudioLevelChange?(0.35)
+        onCaptionChange?(text, 0)
 
         if useSherpa {
             onStatusChange?(.loading, nil)
@@ -211,6 +221,7 @@ final class SpeechPlaybackController: NSObject, AVSpeechSynthesizerDelegate {
                 }
 
                 onStatusChange?(.playing, nil)
+                startCaptionProgress(text: text, player: player, generation: generation)
                 print("[SpeechPlayback] sherpa started sid=\(speakerId), duration=\(player.duration), generationTime=\(elapsed)")
 
                 // Start prefetching upcoming paragraphs while this one plays
@@ -269,6 +280,25 @@ final class SpeechPlaybackController: NSObject, AVSpeechSynthesizerDelegate {
         prefetchCache.removeAll()
     }
 
+    private func startCaptionProgress(text: String, player: AVAudioPlayer, generation: Int) {
+        captionTask?.cancel()
+        captionTask = Task {
+            let count = text.count
+            guard count > 0, player.duration > 0 else { return }
+
+            while !Task.isCancelled, generation == playbackGeneration, audioPlayer === player {
+                let ratio = min(1, max(0, player.currentTime / player.duration))
+                onCaptionChange?(text, Int((Double(count) * ratio).rounded()))
+
+                if !player.isPlaying, ratio >= 1 {
+                    break
+                }
+
+                try? await Task.sleep(nanoseconds: 220_000_000)
+            }
+        }
+    }
+
     // MARK: - System Voice Path
 
     private func speakWithSystem(text: String) {
@@ -321,6 +351,9 @@ final class SpeechPlaybackController: NSObject, AVSpeechSynthesizerDelegate {
     }
 
     private func advance() {
+        captionTask?.cancel()
+        captionTask = nil
+
         // Clean up the WAV file for the chunk we just finished.
         if let oldURL = prefetchCache.removeValue(forKey: currentIndex) {
             try? FileManager.default.removeItem(at: oldURL)
@@ -418,8 +451,12 @@ final class SpeechPlaybackController: NSObject, AVSpeechSynthesizerDelegate {
         willSpeakRangeOfSpeechString characterRange: NSRange,
         utterance: AVSpeechUtterance
     ) {
+        let speechString = utterance.speechString
+        let characterOffset = characterRange.location + characterRange.length
+
         Task { @MainActor [weak self] in
             guard let self else { return }
+            onCaptionChange?(speechString, characterOffset)
             onAudioLevelChange?(0.28 + min(0.52, Double(characterRange.length) / 10.0))
         }
     }

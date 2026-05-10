@@ -9,6 +9,8 @@ final class ReaderStore: ObservableObject {
     @Published private(set) var systemVoiceOptions: [SystemSpeechVoiceOption] = []
     @Published var session: PlaybackSession = .empty
     @Published var avatarLevel: Double = 0
+    @Published var liveCaptionText = ""
+    @Published var liveCaptionOffset = 0
     @Published var isBusy = false
     @Published var userMessage: String?
 
@@ -41,6 +43,12 @@ final class ReaderStore: ObservableObject {
 
         playback.onAudioLevelChange = { [weak self] level in
             self?.avatarLevel = level
+        }
+
+        playback.onCaptionChange = { [weak self] text, offset in
+            guard let self else { return }
+            self.liveCaptionText = text
+            self.liveCaptionOffset = offset
         }
     }
 
@@ -189,6 +197,8 @@ final class ReaderStore: ObservableObject {
         }
         session.status = .loading
         session.lastErrorMessage = nil
+        liveCaptionText = ""
+        liveCaptionOffset = 0
         userMessage = nil
 
         playback.start(
@@ -283,7 +293,15 @@ final class ReaderStore: ObservableObject {
         playback.interrupt()
         session.status = .idle
         avatarLevel = 0
+        liveCaptionText = ""
+        liveCaptionOffset = 0
         Task { try? await persistence.saveSession(session) }
+    }
+
+    var liveCaptionSnippet: String? {
+        let text = liveCaptionText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        return captionWindow(for: text, offset: liveCaptionOffset)
     }
 
     func deleteDocument(_ document: ReadableDocument) {
@@ -318,6 +336,20 @@ final class ReaderStore: ObservableObject {
 
         let count = max(documents[documentIndex].paragraphs.count - 1, 1)
         documents[documentIndex].readingProgress = min(1, max(0, Double(index) / Double(count)))
+    }
+
+    private func captionWindow(for text: String, offset: Int) -> String {
+        let characters = Array(text)
+        guard !characters.isEmpty else { return "" }
+
+        let clampedOffset = min(max(offset, 0), characters.count)
+        let start = max(0, clampedOffset - 28)
+        let end = min(characters.count, max(clampedOffset + 96, start + 96))
+        let snippet = String(characters[start..<end])
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        return snippet.isEmpty ? text : snippet
     }
 
     private var selectedVoiceIDIsMissing: Bool {

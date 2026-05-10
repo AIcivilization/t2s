@@ -46,6 +46,10 @@ struct ContentView: View {
     }
 
     private var currentCaption: String? {
+        if let liveCaption = store.liveCaptionSnippet {
+            return liveCaption
+        }
+
         guard let document = store.selectedDocument else { return nil }
         let paragraphs = document.paragraphs
         guard paragraphs.indices.contains(store.session.paragraphIndex) else {
@@ -147,7 +151,10 @@ private struct SafeHomeView: View {
                         Text(caption ?? "字幕会跟随朗读显示")
                             .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(.white.opacity(0.75))
-                            .lineLimit(1)
+                            .lineLimit(4)
+                            .lineSpacing(3)
+                            .contentTransition(.opacity)
+                            .animation(.easeInOut(duration: 0.16), value: caption)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16)
