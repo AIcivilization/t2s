@@ -158,8 +158,33 @@ struct ResourceLibraryView: View {
     private var voicesContent: some View {
         let chineseProfiles = VoiceProfile.builtInProfiles.filter { $0.modelVersion.contains("zf_") || $0.modelVersion.contains("zm_") }
         let englishProfiles = VoiceProfile.builtInProfiles.filter { $0.modelVersion.contains("af_") || $0.modelVersion.contains("am_") }
+        let mainlandVoices = mainlandSystemVoices
 
         return List {
+            if !mainlandVoices.isEmpty {
+                Section {
+                    ForEach(mainlandVoices) { item in
+                        SystemVoiceRow(
+                            title: item.title,
+                            option: item.option,
+                            isSelected: item.isMale
+                                ? store.session.voiceProfileID == VoiceProfile.systemMale.id && store.session.systemMaleVoiceIdentifier == item.option.id
+                                : store.session.voiceProfileID == VoiceProfile.systemFemale.id && store.session.systemFemaleVoiceIdentifier == item.option.id,
+                            selectAction: {
+                                store.assignSystemVoice(item.option, isMale: item.isMale)
+                            },
+                            previewAction: {
+                                store.previewSystemVoice(item.option)
+                            }
+                        )
+                    }
+                } header: {
+                    Label("中国大陆系统声音", systemImage: "iphone.gen3.radiowaves.left.and.right")
+                } footer: {
+                    Text("使用 iOS 内置 zh-CN 声音，选中后正式朗读会直接走系统朗读。")
+                }
+            }
+
             Section {
                 ForEach(chineseProfiles) { profile in
                     BuiltInVoiceRow(
@@ -193,6 +218,40 @@ struct ResourceLibraryView: View {
             }
         }
         .listStyle(.insetGrouped)
+    }
+
+    private var mainlandSystemVoices: [MainlandSystemVoice] {
+        let zhCN = store.systemVoiceOptions.filter { $0.language == "zh-CN" }
+        var voices: [MainlandSystemVoice] = []
+
+        if let female = preferredSystemVoice(from: zhCN, gender: "女声") {
+            voices.append(MainlandSystemVoice(title: "大陆中文女声", option: female, isMale: false))
+        }
+
+        if let male = preferredSystemVoice(from: zhCN, gender: "男声") {
+            voices.append(MainlandSystemVoice(title: "大陆中文男声", option: male, isMale: true))
+        }
+
+        return voices
+    }
+
+    private func preferredSystemVoice(from options: [SystemSpeechVoiceOption], gender: String) -> SystemSpeechVoiceOption? {
+        let genderMatches = options.filter { $0.genderLabel == gender }
+        guard !genderMatches.isEmpty else { return nil }
+
+        return genderMatches.first { $0.qualityLabel == "高质量" }
+            ?? genderMatches.first { $0.qualityLabel == "增强" }
+            ?? genderMatches.first
+    }
+}
+
+private struct MainlandSystemVoice: Identifiable {
+    var title: String
+    var option: SystemSpeechVoiceOption
+    var isMale: Bool
+
+    var id: String {
+        "\(isMale ? "male" : "female")-\(option.id)"
     }
 }
 
@@ -308,5 +367,68 @@ private struct BuiltInVoiceRow: View {
             .padding(.vertical, 4)
         }
         .buttonStyle(.plain)
+    }
+}
+
+private struct SystemVoiceRow: View {
+    let title: String
+    let option: SystemSpeechVoiceOption
+    let isSelected: Bool
+    let selectAction: () -> Void
+    let previewAction: () -> Void
+
+    var body: some View {
+        HStack(spacing: RCSpacing.m) {
+            Button(action: selectAction) {
+                HStack(spacing: RCSpacing.m) {
+                    Image(systemName: option.genderLabel == "女声" ? "person.crop.circle.fill" : "person.crop.circle")
+                        .font(.system(size: 28))
+                        .foregroundStyle(isSelected ? RCColor.accent : RCColor.fgSecondary)
+                        .frame(width: 36, height: 36)
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text(title)
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(RCColor.fgPrimary)
+
+                            Text("iOS")
+                                .font(.system(size: 10, weight: .medium, design: .rounded))
+                                .foregroundStyle(RCColor.accent)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(RCColor.accentMuted, in: Capsule())
+                        }
+
+                        Text("\(option.name) · \(option.detail)")
+                            .font(.rcCaption)
+                            .foregroundStyle(RCColor.fgSecondary)
+                    }
+
+                    Spacer()
+
+                    if isSelected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(RCColor.accent)
+                            .font(.system(size: 20))
+                    } else {
+                        Circle()
+                            .strokeBorder(RCColor.fgTertiary, lineWidth: 1.5)
+                            .frame(width: 20, height: 20)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+
+            Button(action: previewAction) {
+                Image(systemName: "play.circle.fill")
+                    .font(.system(size: 24))
+                    .foregroundStyle(RCColor.accent)
+                    .frame(width: 36, height: 36)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("试听\(title)")
+        }
+        .padding(.vertical, 4)
     }
 }

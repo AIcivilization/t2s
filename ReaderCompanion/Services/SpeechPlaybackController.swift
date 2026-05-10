@@ -57,8 +57,9 @@ final class SpeechPlaybackController: NSObject, AVSpeechSynthesizerDelegate {
         self.language = language
         voiceIdentifier = validVoiceIdentifier(systemVoiceIdentifier)
 
-        // Prefer sherpa-onnx if available
-        useSherpa = sherpaTTS?.isAvailable == true
+        // Prefer sherpa-onnx only when no explicit iOS system voice is selected.
+        // If the user assigns an AVSpeechSynthesisVoice, honor that voice exactly.
+        useSherpa = sherpaTTS?.isAvailable == true && voiceIdentifier == nil
         speakCurrent()
     }
 

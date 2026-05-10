@@ -216,12 +216,19 @@ final class ReaderStore: ObservableObject {
     }
 
     func assignSystemVoice(_ option: SystemSpeechVoiceOption, isMale: Bool) {
+        let shouldRestartPlayback = session.status == .playing
+
         if isMale {
             session.systemMaleVoiceIdentifier = option.id
             session.voiceProfileID = VoiceProfile.systemMale.id
         } else {
             session.systemFemaleVoiceIdentifier = option.id
             session.voiceProfileID = VoiceProfile.systemFemale.id
+        }
+
+        if shouldRestartPlayback {
+            playback.interrupt()
+            play()
         }
 
         userMessage = "已设为\(isMale ? "男声" : "女声")：\(option.name)"
