@@ -16,6 +16,7 @@ final class ReaderStore: ObservableObject {
     private let extractor = DocumentTextExtractor()
     private let playback = SpeechPlaybackController()
     private let previewSynthesizer = AVSpeechSynthesizer()
+    private var previewPlayer: AVAudioPlayer?
 
     init() {
         playback.onStatusChange = { [weak self] status, message in
@@ -211,8 +212,41 @@ final class ReaderStore: ObservableObject {
         previewSynthesizer.speak(utterance)
     }
 
+    func previewBuiltInVoice(_ profile: VoiceProfile) {
+        playback.interrupt()
+        session.status = .idle
+        avatarLevel = 0
+        stopPreview()
+        configurePlaybackSession()
+
+        guard let speakerId = profile.kokoroSpeakerId else {
+            userMessage = "\(profile.name) 暂无内置试听。"
+            return
+        }
+
+        let resourceName = "preview_sherpa_kokoro_\(speakerId)"
+        guard let url = Bundle.main.url(
+            forResource: resourceName,
+            withExtension: "wav",
+            subdirectory: "VoicePreviews"
+        ) else {
+            userMessage = "\(profile.name) 的试听音频未内置。"
+            return
+        }
+
+        do {
+            previewPlayer = try AVAudioPlayer(contentsOf: url)
+            previewPlayer?.prepareToPlay()
+            previewPlayer?.play()
+        } catch {
+            userMessage = "试听播放失败：\(error.localizedDescription)"
+        }
+    }
+
     func stopPreview() {
         previewSynthesizer.stopSpeaking(at: .immediate)
+        previewPlayer?.stop()
+        previewPlayer = nil
     }
 
     func assignSystemVoice(_ option: SystemSpeechVoiceOption, isMale: Bool) {

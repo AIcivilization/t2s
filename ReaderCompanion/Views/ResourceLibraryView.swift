@@ -190,8 +190,12 @@ struct ResourceLibraryView: View {
                     BuiltInVoiceRow(
                         profile: profile,
                         isSelected: store.session.voiceProfileID == profile.id,
+                        showsPreview: true,
                         selectAction: {
                             store.selectVoice(profile)
+                        },
+                        previewAction: {
+                            store.previewBuiltInVoice(profile)
                         }
                     )
                 }
@@ -206,8 +210,12 @@ struct ResourceLibraryView: View {
                     BuiltInVoiceRow(
                         profile: profile,
                         isSelected: store.session.voiceProfileID == profile.id,
+                        showsPreview: false,
                         selectAction: {
                             store.selectVoice(profile)
+                        },
+                        previewAction: {
+                            store.previewBuiltInVoice(profile)
                         }
                     )
                 }
@@ -314,7 +322,9 @@ private struct ResourceDocumentRow: View {
 private struct BuiltInVoiceRow: View {
     let profile: VoiceProfile
     let isSelected: Bool
+    let showsPreview: Bool
     let selectAction: () -> Void
+    let previewAction: () -> Void
 
     private var isFemale: Bool {
         profile.modelVersion.contains("zf_") || profile.modelVersion.contains("af_") || profile.modelVersion.contains("bf_")
@@ -326,47 +336,60 @@ private struct BuiltInVoiceRow: View {
     }
 
     var body: some View {
-        Button(action: selectAction) {
-            HStack(spacing: RCSpacing.m) {
-                Image(systemName: isFemale ? "person.crop.circle.fill" : "person.crop.circle")
-                    .font(.system(size: 28))
-                    .foregroundStyle(isSelected ? RCColor.accent : RCColor.fgSecondary)
-                    .frame(width: 36, height: 36)
+        HStack(spacing: RCSpacing.m) {
+            Button(action: selectAction) {
+                HStack(spacing: RCSpacing.m) {
+                    Image(systemName: isFemale ? "person.crop.circle.fill" : "person.crop.circle")
+                        .font(.system(size: 28))
+                        .foregroundStyle(isSelected ? RCColor.accent : RCColor.fgSecondary)
+                        .frame(width: 36, height: 36)
 
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(profile.name)
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(RCColor.fgPrimary)
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text(profile.name)
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(RCColor.fgPrimary)
 
-                        Text("Kokoro")
-                            .font(.system(size: 10, weight: .medium, design: .rounded))
-                            .foregroundStyle(RCColor.accent)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(RCColor.accentMuted, in: Capsule())
+                            Text("Kokoro")
+                                .font(.system(size: 10, weight: .medium, design: .rounded))
+                                .foregroundStyle(RCColor.accent)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(RCColor.accentMuted, in: Capsule())
+                        }
+
+                        Text(speakerCode)
+                            .font(.rcCaption)
+                            .foregroundStyle(RCColor.fgSecondary)
                     }
 
-                    Text(speakerCode)
-                        .font(.rcCaption)
-                        .foregroundStyle(RCColor.fgSecondary)
-                }
+                    Spacer()
 
-                Spacer()
-
-                if isSelected {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(RCColor.accent)
-                        .font(.system(size: 20))
-                } else {
-                    Circle()
-                        .strokeBorder(RCColor.fgTertiary, lineWidth: 1.5)
-                        .frame(width: 20, height: 20)
+                    if isSelected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(RCColor.accent)
+                            .font(.system(size: 20))
+                    } else {
+                        Circle()
+                            .strokeBorder(RCColor.fgTertiary, lineWidth: 1.5)
+                            .frame(width: 20, height: 20)
+                    }
                 }
             }
-            .padding(.vertical, 4)
+            .buttonStyle(.plain)
+
+            if showsPreview {
+                Button(action: previewAction) {
+                    Image(systemName: "play.circle.fill")
+                        .font(.system(size: 24))
+                        .foregroundStyle(RCColor.accent)
+                        .frame(width: 36, height: 36)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("试听\(profile.name)")
+            }
         }
-        .buttonStyle(.plain)
+        .padding(.vertical, 4)
     }
 }
 

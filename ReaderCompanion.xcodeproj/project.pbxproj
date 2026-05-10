@@ -34,6 +34,7 @@
 		B6B5A3ED2FAD99C400C7EBEA /* onnxruntime.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = B6B5A3EC2FAD99C400C7EBEA /* onnxruntime.xcframework */; };
 		B6B5A3EE2FAD99C400C7EBEA /* onnxruntime.xcframework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = B6B5A3EC2FAD99C400C7EBEA /* onnxruntime.xcframework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		AAAAAAAAAAAAA00000000002 /* SherpaModels in Resources */ = {isa = PBXBuildFile; fileRef = AAAAAAAAAAAAA00000000001 /* SherpaModels */; };
+		AAAAAAAAAAAAA00000000004 /* VoicePreviews in Resources */ = {isa = PBXBuildFile; fileRef = AAAAAAAAAAAAA00000000003 /* VoicePreviews */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -82,6 +83,7 @@
 		B6B5A3F32FAD9A2F00C7EBEA /* number.fst */ = {isa = PBXFileReference; lastKnownFileType = file; name = number.fst; path = SherpaModels/number.fst; sourceTree = "<group>"; };
 		B6B5A3F42FAD9A2F00C7EBEA /* phone.fst */ = {isa = PBXFileReference; lastKnownFileType = file; name = phone.fst; path = SherpaModels/phone.fst; sourceTree = "<group>"; };
 		AAAAAAAAAAAAA00000000001 /* SherpaModels */ = {isa = PBXFileReference; lastKnownFileType = folder; path = SherpaModels; sourceTree = "<group>"; };
+		AAAAAAAAAAAAA00000000003 /* VoicePreviews */ = {isa = PBXFileReference; lastKnownFileType = folder; path = VoicePreviews; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -197,6 +199,7 @@
 				B6B5A3F32FAD9A2F00C7EBEA /* number.fst */,
 				B6B5A3F42FAD9A2F00C7EBEA /* phone.fst */,
 				AAAAAAAAAAAAA00000000001 /* SherpaModels */,
+				AAAAAAAAAAAAA00000000003 /* VoicePreviews */,
 				AA0000000000000000000220 /* Assets.xcassets */,
 				AA0000000000000000000219 /* virtual-presenter-handsome.png */,
 				AA0000000000000000000224 /* 魔法覺醒 -- 黛博拉・哈克妮斯.epub */,
@@ -281,6 +284,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				AAAAAAAAAAAAA00000000002 /* SherpaModels in Resources */,
+				AAAAAAAAAAAAA00000000004 /* VoicePreviews in Resources */,
 				AA0000000000000000000119 /* virtual-presenter-handsome.png in Resources */,
 				AA0000000000000000000120 /* Assets.xcassets in Resources */,
 				AA0000000000000000000124 /* 魔法覺醒 -- 黛博拉・哈克妮斯.epub in Resources */,
