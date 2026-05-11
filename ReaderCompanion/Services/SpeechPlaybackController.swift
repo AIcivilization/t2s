@@ -26,14 +26,20 @@ final class SpeechPlaybackController: NSObject, AVSpeechSynthesizerDelegate {
     private var audioPlayer: AVAudioPlayer?
     private var useSherpa = false
 
-    // Prefetch: cache of pre-generated WAV URLs keyed by chunk index.
-    private var prefetchCache: [Int: URL] = [:]
-    private var prefetchTask: Task<Void, Never>?
+    // Prefetch: queued or generated WAV files keyed by chunk index.
+    private enum AudioCacheEntry {
+        case pending(Task<URL?, Never>)
+        case ready(URL)
+    }
+
+    private var audioCache: [Int: AudioCacheEntry] = [:]
+    private var synthesisTail: Task<Void, Never>?
     private var synthesisTask: Task<Void, Never>?
     private var captionTask: Task<Void, Never>?
+    private var currentPlaybackURL: URL?
     private var playbackGeneration = 0
     // How many chunks to pre-generate ahead while the current chunk is playing.
-    private let prefetchAhead = 4
+    private let prefetchAhead = 5
 
     override init() {
         super.init()
@@ -52,7 +58,7 @@ final class SpeechPlaybackController: NSObject, AVSpeechSynthesizerDelegate {
     ) {
         stop()
         playbackGeneration += 1
-        clearPrefetchCache()
+        clearAudioCache()
         self.chunks = makeSpeechChunks(from: paragraphs, startingAt: index)
         currentIndex = 0
         self.rate = rate
@@ -98,8 +104,7 @@ final class SpeechPlaybackController: NSObject, AVSpeechSynthesizerDelegate {
         synthesisTask = nil
         captionTask?.cancel()
         captionTask = nil
-        prefetchTask?.cancel()
-        prefetchTask = nil
+        clearAudioCache()
         audioPlayer?.stop()
         audioPlayer = nil
         synthesizer.stopSpeaking(at: .immediate)
@@ -117,9 +122,7 @@ final class SpeechPlaybackController: NSObject, AVSpeechSynthesizerDelegate {
         synthesisTask = nil
         captionTask?.cancel()
         captionTask = nil
-        prefetchTask?.cancel()
-        prefetchTask = nil
-        clearPrefetchCache()
+        clearAudioCache()
         audioPlayer?.stop()
         audioPlayer = nil
         synthesizer.stopSpeaking(at: .immediate)
@@ -133,7 +136,7 @@ final class SpeechPlaybackController: NSObject, AVSpeechSynthesizerDelegate {
             onStatusChange?(.idle, nil)
             onAudioLevelChange?(0)
             onCaptionChange?("", 0)
-            clearPrefetchCache()
+            clearAudioCache()
             return
         }
 
@@ -166,18 +169,9 @@ final class SpeechPlaybackController: NSObject, AVSpeechSynthesizerDelegate {
 
         synthesisTask?.cancel()
         synthesisTask = Task {
-            let wavURL: URL?
+            ensureBufferedAudio(from: idx, generation: generation)
             let startedAt = Date()
-
-            // Check if we already have a prefetched result
-            if let cached = prefetchCache[idx] {
-                wavURL = cached
-                prefetchCache.removeValue(forKey: idx)
-            } else {
-                // Generate synchronously (first paragraph or cache miss)
-                let speed = Float(min(2.0, max(0.5, rate)))
-                wavURL = await sherpaTTS?.synthesize(text: text, speed: speed, speakerId: speakerId)
-            }
+            let wavURL = await audioURLForPlayback(at: idx, text: text, generation: generation)
 
             let elapsed = Date().timeIntervalSince(startedAt)
             guard !Task.isCancelled, generation == playbackGeneration else {
@@ -197,6 +191,7 @@ final class SpeechPlaybackController: NSObject, AVSpeechSynthesizerDelegate {
             }
 
             do {
+                currentPlaybackURL = url
                 let player = try AVAudioPlayer(contentsOf: url)
                 player.delegate = self
                 player.prepareToPlay()
@@ -224,8 +219,7 @@ final class SpeechPlaybackController: NSObject, AVSpeechSynthesizerDelegate {
                 startCaptionProgress(text: text, player: player, generation: generation)
                 print("[SpeechPlayback] sherpa started sid=\(speakerId), duration=\(player.duration), generationTime=\(elapsed)")
 
-                // Start prefetching upcoming paragraphs while this one plays
-                startPrefetch(from: idx + 1)
+                ensureBufferedAudio(from: idx + 1, generation: generation)
             } catch {
                 print("[SpeechPlayback] AVAudioPlayer error: \(error), falling back to system voice.")
                 useSherpa = false
@@ -237,47 +231,75 @@ final class SpeechPlaybackController: NSObject, AVSpeechSynthesizerDelegate {
 
     // MARK: - Prefetch
 
-    /// Pre-generate audio for the next N paragraphs in the background.
-    private func startPrefetch(from startIndex: Int) {
-        prefetchTask?.cancel()
+    /// Queue current and upcoming chunks for local generation. Tasks are chained,
+    /// so the shared TTS model is never asked to synthesize multiple chunks at once.
+    private func ensureBufferedAudio(from startIndex: Int, generation: Int) {
+        guard useSherpa, sherpaTTS != nil else { return }
 
         let endIndex = min(startIndex + prefetchAhead, chunks.count)
         guard startIndex < endIndex else { return }
 
-        // Capture what we need for the detached task
-        let texts: [(Int, String)] = (startIndex..<endIndex).compactMap { i in
-            // Skip if already cached
-            guard prefetchCache[i] == nil else { return nil }
-            let t = chunks[i].text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !t.isEmpty else { return nil }
-            return (i, t)
-        }
-
-        guard !texts.isEmpty, let tts = sherpaTTS else { return }
-        let speed = Float(min(2.0, max(0.5, rate)))
-        let sid = speakerId
-
-        prefetchTask = Task {
-            for (i, text) in texts {
-                // Check cancellation between each generation
-                guard !Task.isCancelled else { return }
-
-                if let url = await tts.synthesize(text: text, speed: speed, speakerId: sid) {
-                    // Store result back on main actor
-                    guard !Task.isCancelled else { return }
-                    self.prefetchCache[i] = url
-                }
-            }
+        for index in startIndex..<endIndex {
+            guard audioCache[index] == nil else { continue }
+            let text = chunks[index].text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { continue }
+            audioCache[index] = .pending(makeSynthesisTask(text: text, generation: generation))
         }
     }
 
-    /// Remove all cached WAV files and clear the cache dictionary.
-    private func clearPrefetchCache() {
-        let fm = FileManager.default
-        for (_, url) in prefetchCache {
-            try? fm.removeItem(at: url)
+    private func makeSynthesisTask(text: String, generation: Int) -> Task<URL?, Never> {
+        let previous = synthesisTail
+        let speed = Float(min(2.0, max(0.5, rate)))
+        let sid = speakerId
+        let tts = sherpaTTS
+
+        let task = Task<URL?, Never> {
+            await previous?.value
+            guard !Task.isCancelled, generation == playbackGeneration else { return nil }
+            return await tts?.synthesize(text: text, speed: speed, speakerId: sid)
         }
-        prefetchCache.removeAll()
+
+        synthesisTail = Task {
+            _ = await task.value
+        }
+
+        return task
+    }
+
+    private func audioURLForPlayback(at index: Int, text: String, generation: Int) async -> URL? {
+        if let entry = audioCache.removeValue(forKey: index) {
+            switch entry {
+            case .ready(let url):
+                return url
+            case .pending(let task):
+                return await task.value
+            }
+        }
+
+        let task = makeSynthesisTask(text: text, generation: generation)
+        return await task.value
+    }
+
+    /// Remove all cached WAV files and clear the cache dictionary.
+    private func clearAudioCache() {
+        synthesisTail?.cancel()
+        synthesisTail = nil
+
+        let fm = FileManager.default
+        if let currentPlaybackURL {
+            try? fm.removeItem(at: currentPlaybackURL)
+            self.currentPlaybackURL = nil
+        }
+
+        for (_, entry) in audioCache {
+            switch entry {
+            case .pending(let task):
+                task.cancel()
+            case .ready(let url):
+                try? fm.removeItem(at: url)
+            }
+        }
+        audioCache.removeAll()
     }
 
     private func startCaptionProgress(text: String, player: AVAudioPlayer, generation: Int) {
@@ -354,18 +376,20 @@ final class SpeechPlaybackController: NSObject, AVSpeechSynthesizerDelegate {
         captionTask?.cancel()
         captionTask = nil
 
-        // Clean up the WAV file for the chunk we just finished.
-        if let oldURL = prefetchCache.removeValue(forKey: currentIndex) {
-            try? FileManager.default.removeItem(at: oldURL)
+        if let currentPlaybackURL {
+            try? FileManager.default.removeItem(at: currentPlaybackURL)
+            self.currentPlaybackURL = nil
         }
+
+        audioCache = audioCache.filter { $0.key > currentIndex }
         currentIndex += 1
         speakCurrent()
     }
 
     private func makeSpeechChunks(from paragraphs: [String], startingAt index: Int) -> [SpeechChunk] {
         let start = min(max(index, 0), max(paragraphs.count - 1, 0))
-        let targetCharacters = 220
-        let maximumCharacters = 360
+        let targetCharacters = 520
+        let maximumCharacters = 760
         var result: [SpeechChunk] = []
         var buffer = ""
         var bufferStartIndex: Int?
