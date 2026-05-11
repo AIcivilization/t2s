@@ -90,13 +90,7 @@ struct AvatarStagePage: View {
                         .foregroundStyle(.white.opacity(0.74))
                         .lineLimit(1)
 
-                    Text(stageCaption)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.78))
-                        .lineLimit(4)
-                        .lineSpacing(3)
-                        .contentTransition(.opacity)
-                        .animation(.easeInOut(duration: 0.16), value: stageCaption)
+                    LiveCaptionQueueView(rows: stageCaptionRows)
                 }
 
                 Spacer(minLength: RCSpacing.m)
@@ -155,21 +149,20 @@ struct AvatarStagePage: View {
         }
     }
 
-    private var stageCaption: String {
-        if let liveCaption = store.liveCaptionSnippet {
-            return liveCaption
+    private var stageCaptionRows: [String] {
+        if let liveCaptionRows = store.liveCaptionRows {
+            return liveCaptionRows
         }
 
         guard let document = store.selectedDocument else {
-            return "字幕会跟随朗读显示"
+            return ["", "字幕会跟随朗读显示", "", ""]
         }
 
         let paragraphs = document.paragraphs
-        guard paragraphs.indices.contains(store.session.paragraphIndex) else {
-            return paragraphs.first ?? "字幕会跟随朗读显示"
-        }
-
-        return paragraphs[store.session.paragraphIndex]
+        let paragraph = paragraphs.indices.contains(store.session.paragraphIndex)
+            ? paragraphs[store.session.paragraphIndex]
+            : (paragraphs.first ?? "字幕会跟随朗读显示")
+        return store.previewCaptionRows(for: paragraph)
     }
 
     private var primaryTitle: String {

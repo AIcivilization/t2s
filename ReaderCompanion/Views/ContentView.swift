@@ -10,7 +10,7 @@ struct ContentView: View {
             SafeHomeView(
                 presenter: $presenter,
                 document: store.selectedDocument,
-                caption: currentCaption,
+                captionRows: currentCaptionRows,
                 progress: store.selectedDocument?.readingProgress ?? 0,
                 status: store.session.status,
                 rate: store.session.rate,
@@ -45,17 +45,20 @@ struct ContentView: View {
         }
     }
 
-    private var currentCaption: String? {
-        if let liveCaption = store.liveCaptionSnippet {
-            return liveCaption
+    private var currentCaptionRows: [String] {
+        if let liveCaptionRows = store.liveCaptionRows {
+            return liveCaptionRows
         }
 
-        guard let document = store.selectedDocument else { return nil }
-        let paragraphs = document.paragraphs
-        guard paragraphs.indices.contains(store.session.paragraphIndex) else {
-            return paragraphs.first
+        guard let document = store.selectedDocument else {
+            return ["", "字幕会跟随朗读显示", "", ""]
         }
-        return paragraphs[store.session.paragraphIndex]
+
+        let paragraphs = document.paragraphs
+        let paragraph = paragraphs.indices.contains(store.session.paragraphIndex)
+            ? paragraphs[store.session.paragraphIndex]
+            : (paragraphs.first ?? "字幕会跟随朗读显示")
+        return store.previewCaptionRows(for: paragraph)
     }
 
     private var messageBinding: Binding<Bool> {
@@ -96,7 +99,7 @@ private enum HomeRoute: Hashable {
 private struct SafeHomeView: View {
     @Binding var presenter: HomePresenterGender
     let document: ReadableDocument?
-    let caption: String?
+    let captionRows: [String]
     let progress: Double
     let status: PlaybackStatus
     let rate: Double
@@ -148,13 +151,7 @@ private struct SafeHomeView: View {
                             .foregroundStyle(.white)
                             .lineLimit(1)
 
-                        Text(caption ?? "字幕会跟随朗读显示")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.75))
-                            .lineLimit(4)
-                            .lineSpacing(3)
-                            .contentTransition(.opacity)
-                            .animation(.easeInOut(duration: 0.16), value: caption)
+                        LiveCaptionQueueView(rows: captionRows)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16)
@@ -334,6 +331,33 @@ private enum HomePresenterGender: String, CaseIterable, Identifiable {
         case .female: "person.fill"
         case .male: "person"
         }
+    }
+}
+
+struct LiveCaptionQueueView: View {
+    let rows: [String]
+
+    private var normalizedRows: [String] {
+        let padded = rows + Array(repeating: "", count: max(0, 4 - rows.count))
+        return Array(padded.prefix(4))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            ForEach(0..<4, id: \.self) { index in
+                let line = normalizedRows[index]
+                Text(line.isEmpty ? " " : line)
+                    .font(.system(size: 13, weight: index == 1 ? .semibold : .medium))
+                    .foregroundStyle(.white.opacity(index == 1 ? 0.92 : 0.58))
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, minHeight: 17, alignment: .leading)
+                    .id("\(index)-\(line)")
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.easeInOut(duration: 0.22), value: normalizedRows.joined(separator: "|"))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(normalizedRows.filter { !$0.isEmpty }.joined(separator: " "))
     }
 }
 

@@ -298,10 +298,14 @@ final class ReaderStore: ObservableObject {
         Task { try? await persistence.saveSession(session) }
     }
 
-    var liveCaptionSnippet: String? {
+    var liveCaptionRows: [String]? {
         let text = liveCaptionText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
-        return captionWindow(for: text, offset: liveCaptionOffset)
+        return captionRows(for: text, offset: liveCaptionOffset)
+    }
+
+    func previewCaptionRows(for text: String) -> [String] {
+        captionRows(for: text, offset: 0)
     }
 
     func deleteDocument(_ document: ReadableDocument) {
@@ -338,18 +342,63 @@ final class ReaderStore: ObservableObject {
         documents[documentIndex].readingProgress = min(1, max(0, Double(index) / Double(count)))
     }
 
-    private func captionWindow(for text: String, offset: Int) -> String {
-        let characters = Array(text)
-        guard !characters.isEmpty else { return "" }
+    private func captionRows(for text: String, offset: Int) -> [String] {
+        let segments = captionSegments(for: text)
+        guard !segments.isEmpty else {
+            return ["", text, "", ""]
+        }
 
-        let clampedOffset = min(max(offset, 0), characters.count)
-        let start = max(0, clampedOffset - 28)
-        let end = min(characters.count, max(clampedOffset + 96, start + 96))
-        let snippet = String(characters[start..<end])
+        let clampedOffset = min(max(offset, 0), text.count)
+        let currentIndex = segments.firstIndex { clampedOffset < $0.end }
+            ?? max(segments.count - 1, 0)
+
+        return (-1...2).map { relativeIndex in
+            let index = currentIndex + relativeIndex
+            guard segments.indices.contains(index) else { return "" }
+            return segments[index].text
+        }
+    }
+
+    private func captionSegments(for text: String) -> [(text: String, start: Int, end: Int)] {
+        let normalized = text
             .replacingOccurrences(of: "\n", with: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "\t", with: " ")
+        let characters = Array(normalized)
+        guard !characters.isEmpty else { return [] }
 
-        return snippet.isEmpty ? text : snippet
+        let minimumCharacters = 9
+        let maximumCharacters = 18
+        let sentenceEnders = CharacterSet(charactersIn: "。！？!?；;，,、：:")
+        var result: [(text: String, start: Int, end: Int)] = []
+        var buffer: [Character] = []
+        var start = 0
+
+        func flush(endingAt end: Int) {
+            let line = String(buffer).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !line.isEmpty {
+                result.append((line, start, end))
+            }
+            buffer.removeAll(keepingCapacity: true)
+            start = end
+        }
+
+        for (index, character) in characters.enumerated() {
+            buffer.append(character)
+            let scalar = character.unicodeScalars.first
+            let isSentenceEnder = scalar.map { sentenceEnders.contains($0) } ?? false
+            let shouldBreakAtPunctuation = buffer.count >= minimumCharacters && isSentenceEnder
+            let shouldHardBreak = buffer.count >= maximumCharacters
+
+            if shouldBreakAtPunctuation || shouldHardBreak {
+                flush(endingAt: index + 1)
+            }
+        }
+
+        if !buffer.isEmpty {
+            flush(endingAt: characters.count)
+        }
+
+        return result
     }
 
     private var selectedVoiceIDIsMissing: Bool {
