@@ -9,7 +9,8 @@ struct ReaderPlayerView: View {
 
             ParagraphReader(
                 document: store.selectedDocument,
-                currentIndex: store.session.paragraphIndex
+                currentIndex: store.session.paragraphIndex,
+                captionRows: currentCaptionRows
             )
 
             TransportBar(
@@ -57,6 +58,22 @@ struct ReaderPlayerView: View {
         default:
             store.play()
         }
+    }
+
+    private var currentCaptionRows: [String] {
+        if let liveCaptionRows = store.liveCaptionRows {
+            return liveCaptionRows
+        }
+
+        guard let document = store.selectedDocument else {
+            return ["", "字幕会跟随朗读显示", "", ""]
+        }
+
+        let paragraphs = document.paragraphs
+        let paragraph = paragraphs.indices.contains(store.session.paragraphIndex)
+            ? paragraphs[store.session.paragraphIndex]
+            : (paragraphs.first ?? "字幕会跟随朗读显示")
+        return store.previewCaptionRows(for: paragraph)
     }
 }
 
@@ -322,6 +339,7 @@ struct VirtualPresenterStage: View {
 private struct ParagraphReader: View {
     let document: ReadableDocument?
     let currentIndex: Int
+    let captionRows: [String]
 
     var body: some View {
         VStack(spacing: RCSpacing.m) {
@@ -330,9 +348,36 @@ private struct ParagraphReader: View {
                 if paragraphs.isEmpty {
                     empty
                 } else {
-                    paragraphText(at: currentIndex - 1, paragraphs: paragraphs, active: false)
-                    paragraphText(at: currentIndex, paragraphs: paragraphs, active: true)
-                    paragraphText(at: currentIndex + 1, paragraphs: paragraphs, active: false)
+                    VStack(alignment: .leading, spacing: RCSpacing.s) {
+                        Text("实时字幕")
+                            .font(.rcFootnote.weight(.semibold))
+                            .foregroundStyle(RCColor.fgSecondary)
+
+                        LiveCaptionQueueView(
+                            rows: captionRows,
+                            fontSize: 15,
+                            minLineHeight: 22,
+                            lineLimit: 2,
+                            textColor: RCColor.fgPrimary,
+                            activeOpacity: 1,
+                            inactiveOpacity: 0.68
+                        )
+                    }
+                    .padding(RCSpacing.m)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RCColor.accentMuted,
+                        in: RoundedRectangle(cornerRadius: RCRadius.card, style: .continuous)
+                    )
+
+                    ScrollView {
+                        VStack(spacing: RCSpacing.m) {
+                            paragraphText(at: currentIndex - 1, paragraphs: paragraphs, active: false)
+                            paragraphText(at: currentIndex, paragraphs: paragraphs, active: true)
+                            paragraphText(at: currentIndex + 1, paragraphs: paragraphs, active: false)
+                        }
+                        .padding(.vertical, RCSpacing.xs)
+                    }
                 }
             } else {
                 empty
@@ -358,7 +403,7 @@ private struct ParagraphReader: View {
                 .font(active ? .rcParagraphActive : .rcParagraphInactive)
                 .foregroundStyle(active ? RCColor.fgPrimary : RCColor.fgSecondary)
                 .lineSpacing(active ? 5 : 3)
-                .lineLimit(active ? 6 : 3)
+                .lineLimit(active ? nil : 3)
                 .padding(active ? RCSpacing.l : RCSpacing.m)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(

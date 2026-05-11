@@ -336,6 +336,12 @@ private enum HomePresenterGender: String, CaseIterable, Identifiable {
 
 struct LiveCaptionQueueView: View {
     let rows: [String]
+    var fontSize: CGFloat = 13
+    var minLineHeight: CGFloat = 17
+    var lineLimit: Int = 1
+    var textColor: Color = .white
+    var activeOpacity: Double = 0.92
+    var inactiveOpacity: Double = 0.58
 
     private var normalizedRows: [String] {
         let padded = rows + Array(repeating: "", count: max(0, 4 - rows.count))
@@ -347,10 +353,10 @@ struct LiveCaptionQueueView: View {
             ForEach(0..<4, id: \.self) { index in
                 let line = normalizedRows[index]
                 Text(line.isEmpty ? " " : line)
-                    .font(.system(size: 13, weight: index == 1 ? .semibold : .medium))
-                    .foregroundStyle(.white.opacity(index == 1 ? 0.92 : 0.58))
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, minHeight: 17, alignment: .leading)
+                    .font(.system(size: fontSize, weight: index == 1 ? .semibold : .medium))
+                    .foregroundStyle(textColor.opacity(index == 1 ? activeOpacity : inactiveOpacity))
+                    .lineLimit(lineLimit)
+                    .frame(maxWidth: .infinity, minHeight: minLineHeight, alignment: .leading)
                     .id("\(index)-\(line)")
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
