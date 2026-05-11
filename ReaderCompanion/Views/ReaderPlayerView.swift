@@ -342,49 +342,17 @@ private struct ParagraphReader: View {
     let captionRows: [String]
 
     var body: some View {
-        VStack(spacing: RCSpacing.m) {
-            if let document {
-                let paragraphs = document.paragraphs
-                if paragraphs.isEmpty {
-                    empty
-                } else {
-                    VStack(alignment: .leading, spacing: RCSpacing.s) {
-                        Text("实时字幕")
-                            .font(.rcFootnote.weight(.semibold))
-                            .foregroundStyle(RCColor.fgSecondary)
-
-                        LiveCaptionQueueView(
-                            rows: captionRows,
-                            fontSize: 15,
-                            minLineHeight: 22,
-                            lineLimit: 2,
-                            textColor: RCColor.fgPrimary,
-                            activeOpacity: 1,
-                            inactiveOpacity: 0.68
-                        )
-                    }
-                    .padding(RCSpacing.m)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(
-                        RCColor.accentMuted,
-                        in: RoundedRectangle(cornerRadius: RCRadius.card, style: .continuous)
-                    )
-
-                    ScrollView {
-                        VStack(spacing: RCSpacing.m) {
-                            paragraphText(at: currentIndex - 1, paragraphs: paragraphs, active: false)
-                            paragraphText(at: currentIndex, paragraphs: paragraphs, active: true)
-                            paragraphText(at: currentIndex + 1, paragraphs: paragraphs, active: false)
-                        }
-                        .padding(.vertical, RCSpacing.xs)
-                    }
-                }
+        Group {
+            if let document, !document.paragraphs.isEmpty {
+                FullScreenCaptionPanel(
+                    rows: captionRows,
+                    progressText: "\(min(100, max(0, Int(document.readingProgress * 100))))%"
+                )
             } else {
                 empty
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-        .padding(.vertical, RCSpacing.m)
     }
 
     private var empty: some View {
@@ -395,23 +363,74 @@ private struct ParagraphReader: View {
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
+}
 
-    @ViewBuilder
-    private func paragraphText(at index: Int, paragraphs: [String], active: Bool) -> some View {
-        if paragraphs.indices.contains(index) {
-            Text(paragraphs[index])
-                .font(active ? .rcParagraphActive : .rcParagraphInactive)
-                .foregroundStyle(active ? RCColor.fgPrimary : RCColor.fgSecondary)
-                .lineSpacing(active ? 5 : 3)
-                .lineLimit(active ? nil : 3)
-                .padding(active ? RCSpacing.l : RCSpacing.m)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    active ? RCColor.accentMuted : Color.clear,
-                    in: RoundedRectangle(cornerRadius: RCRadius.card, style: .continuous)
-                )
-                .opacity(active ? 1 : 0.58)
+private struct FullScreenCaptionPanel: View {
+    let rows: [String]
+    let progressText: String
+
+    private var normalizedRows: [String] {
+        let padded = rows + Array(repeating: "", count: max(0, 4 - rows.count))
+        return Array(padded.prefix(4))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("滚动字幕")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(RCColor.fgSecondary)
+
+                Spacer()
+
+                Text(progressText)
+                    .font(.system(size: 12, weight: .medium).monospacedDigit())
+                    .foregroundStyle(RCColor.fgTertiary)
+            }
+            .padding(.bottom, RCSpacing.l)
+
+            Spacer(minLength: 0)
+
+            VStack(alignment: .leading, spacing: 18) {
+                ForEach(0..<4, id: \.self) { index in
+                    captionLine(normalizedRows[index], index: index)
+                        .id("\(index)-\(normalizedRows[index])")
+                        .transition(.asymmetric(
+                            insertion: .move(edge: .bottom).combined(with: .opacity),
+                            removal: .move(edge: .top).combined(with: .opacity)
+                        ))
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Spacer(minLength: 0)
         }
+        .padding(.horizontal, RCSpacing.l)
+        .padding(.vertical, RCSpacing.xl)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .background(RCColor.bgSecondary)
+        .clipShape(RoundedRectangle(cornerRadius: RCRadius.card, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: RCRadius.card, style: .continuous)
+                .stroke(RCColor.separator.opacity(0.55), lineWidth: 0.5)
+        }
+        .animation(.easeInOut(duration: 0.24), value: normalizedRows.joined(separator: "|"))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(normalizedRows.filter { !$0.isEmpty }.joined(separator: " "))
+    }
+
+    private func captionLine(_ text: String, index: Int) -> some View {
+        let isActive = index == 1
+        return Text(text.isEmpty ? " " : text)
+            .font(.system(size: isActive ? 25 : 20, weight: isActive ? .semibold : .medium))
+            .foregroundStyle(isActive ? RCColor.fgPrimary : RCColor.fgSecondary)
+            .lineSpacing(5)
+            .lineLimit(isActive ? 3 : 2)
+            .minimumScaleFactor(0.86)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, minHeight: isActive ? 92 : 70, alignment: .leading)
+            .opacity(isActive ? 1 : 0.64)
+            .contentTransition(.opacity)
     }
 }
 
