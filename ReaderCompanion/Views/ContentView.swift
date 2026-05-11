@@ -140,23 +140,21 @@ private struct SafeHomeView: View {
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
 
+                HomeFullScreenSubtitleView(
+                    title: document?.title ?? "选择一本文档开始播放",
+                    rows: captionRows,
+                    status: status
+                )
+                .padding(.horizontal, 22)
+                .padding(.top, proxy.safeAreaInsets.top + 96)
+                .padding(.bottom, proxy.safeAreaInsets.bottom + 142)
+                .frame(width: fullWidth, height: fullHeight)
+                .allowsHitTesting(false)
+
                 VStack(spacing: 14) {
                     topPresenterSwitch
 
                     Spacer()
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(document?.title ?? "选择一本文档开始播放")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-
-                        LiveCaptionQueueView(rows: captionRows)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .background(.black.opacity(0.24), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
 
                     VStack(spacing: 12) {
                         Slider(
@@ -309,6 +307,87 @@ private struct SafeHomeView: View {
         } else {
             seek(sliderProgress, wasPlayingBeforeDrag)
             wasPlayingBeforeDrag = false
+        }
+    }
+}
+
+private struct HomeFullScreenSubtitleView: View {
+    let title: String
+    let rows: [String]
+    let status: PlaybackStatus
+
+    private var normalizedRows: [String] {
+        let padded = rows + Array(repeating: "", count: max(0, 4 - rows.count))
+        return Array(padded.prefix(4))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            titleBlock
+
+            Spacer(minLength: 26)
+
+            VStack(alignment: .leading, spacing: 18) {
+                ForEach(0..<4, id: \.self) { index in
+                    captionLine(normalizedRows[index], index: index)
+                        .id("\(index)-\(normalizedRows[index])")
+                        .transition(.asymmetric(
+                            insertion: .move(edge: .bottom).combined(with: .opacity),
+                            removal: .move(edge: .top).combined(with: .opacity)
+                        ))
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Spacer(minLength: 18)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .animation(.easeInOut(duration: 0.26), value: normalizedRows.joined(separator: "|"))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(([title] + normalizedRows).filter { !$0.isEmpty }.joined(separator: " "))
+    }
+
+    private var titleBlock: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(title)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.92))
+                .lineLimit(2)
+                .shadow(color: .black.opacity(0.72), radius: 8, x: 0, y: 3)
+
+            Text(statusText)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.white.opacity(0.60))
+                .lineLimit(1)
+                .shadow(color: .black.opacity(0.66), radius: 5, x: 0, y: 2)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func captionLine(_ text: String, index: Int) -> some View {
+        let isActive = index == 1
+        return Text(text.isEmpty ? " " : text)
+            .font(.system(size: isActive ? 23 : 19, weight: isActive ? .semibold : .medium))
+            .foregroundStyle(.white.opacity(isActive ? 0.96 : 0.58))
+            .lineLimit(2)
+            .fixedSize(horizontal: false, vertical: true)
+            .shadow(color: .black.opacity(isActive ? 0.82 : 0.68), radius: isActive ? 10 : 7, x: 0, y: 3)
+            .frame(maxWidth: .infinity, minHeight: isActive ? 66 : 54, alignment: .leading)
+            .contentTransition(.opacity)
+    }
+
+    private var statusText: String {
+        switch status {
+        case .idle:
+            "准备播放"
+        case .loading:
+            "正在准备"
+        case .playing:
+            "正在朗读"
+        case .paused:
+            "已暂停"
+        case .failed:
+            "播放失败"
         }
     }
 }
