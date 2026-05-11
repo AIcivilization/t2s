@@ -149,6 +149,14 @@ struct VoiceProfile: Identifiable, Codable, Equatable {
         return Int(referenceFingerprint.replacingOccurrences(of: "sherpa-kokoro-", with: ""))
     }
 
+    var isGeneratedPreviewVoice: Bool {
+        kokoroSpeakerId != nil
+    }
+
+    var prefersFemaleSystemFallback: Bool {
+        modelVersion.contains("zf_") || modelVersion.contains("af_") || modelVersion.contains("bf_")
+    }
+
     var systemVoiceIdentifier: String? {
         // Built-in sherpa profiles don't have a system voice identifier;
         // the playback controller will use sherpa-onnx directly.

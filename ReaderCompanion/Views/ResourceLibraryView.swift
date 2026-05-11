@@ -208,7 +208,7 @@ struct ResourceLibraryView: View {
             } header: {
                 Label("中文音色", systemImage: "waveform")
             } footer: {
-                Text("Kokoro v1.1 本地合成引擎 · 支持中英文混读")
+                Text("内置短试听音频。正式朗读使用 iOS 系统声音，避免段落之间等待生成。")
             }
 
             Section {
@@ -231,7 +231,7 @@ struct ResourceLibraryView: View {
             } header: {
                 Label("英文音色", systemImage: "globe.americas.fill")
             } footer: {
-                Text("适合英文书籍朗读，也可用于中英混读。")
+                Text("内置音色先作为试听库保留，长文朗读走系统声音以保持连续。")
             }
         }
         .listStyle(.insetGrouped)
@@ -360,7 +360,7 @@ private struct BuiltInVoiceRow: View {
                                 .font(.system(size: 15, weight: .semibold))
                                 .foregroundStyle(RCColor.fgPrimary)
 
-                            Text("Kokoro")
+                            Text("试听")
                                 .font(.system(size: 10, weight: .medium, design: .rounded))
                                 .foregroundStyle(RCColor.accent)
                                 .padding(.horizontal, 6)

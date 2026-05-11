@@ -65,6 +65,9 @@ final class ReaderStore: ObservableObject {
             if selectedVoiceIDIsMissing {
                 session.voiceProfileID = VoiceProfile.systemFemale.id
             }
+            if selectedVoice.isGeneratedPreviewVoice {
+                session.voiceProfileID = systemFallbackProfile(for: selectedVoice).id
+            }
 
             if session.currentDocumentID == nil {
                 session.currentDocumentID = documents.first?.id
@@ -113,6 +116,20 @@ final class ReaderStore: ObservableObject {
     func selectVoice(_ voice: VoiceProfile) {
         guard voice.isSystemVoice else { return }
         let shouldRestartPlayback = session.status == .playing
+
+        if voice.isGeneratedPreviewVoice {
+            session.voiceProfileID = systemFallbackProfile(for: voice).id
+
+            if shouldRestartPlayback {
+                playback.interrupt()
+                play()
+            }
+
+            userMessage = "\(voice.name) 先保留试听，正式朗读已切到系统\(voice.prefersFemaleSystemFallback ? "女声" : "男声")，避免段间等待。"
+            Task { try? await persistence.saveSession(session) }
+            return
+        }
+
         session.voiceProfileID = voice.id
 
         if shouldRestartPlayback {
@@ -191,6 +208,9 @@ final class ReaderStore: ObservableObject {
         session.currentDocumentID = document.id
         if selectedVoiceIDIsMissing {
             session.voiceProfileID = VoiceProfile.systemFemale.id
+        }
+        if selectedVoice.isGeneratedPreviewVoice {
+            session.voiceProfileID = systemFallbackProfile(for: selectedVoice).id
         }
         if session.rate <= 0 {
             session.rate = 1.0
@@ -418,6 +438,10 @@ final class ReaderStore: ObservableObject {
 
     private var selectedVoiceIsSystemProfile: Bool {
         selectedVoice.id == VoiceProfile.systemMale.id || selectedVoice.id == VoiceProfile.systemFemale.id
+    }
+
+    private func systemFallbackProfile(for voice: VoiceProfile) -> VoiceProfile {
+        voice.prefersFemaleSystemFallback ? VoiceProfile.systemFemale : VoiceProfile.systemMale
     }
 
     private func migrateVoiceSelectionIfNeeded() {
