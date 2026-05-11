@@ -12,6 +12,7 @@ struct ReaderPlayerView: View {
                 currentIndex: store.session.paragraphIndex,
                 captionRows: currentCaptionRows
             )
+            .layoutPriority(0)
 
             TransportBar(
                 progress: store.selectedDocument?.readingProgress ?? 0,
@@ -24,12 +25,16 @@ struct ReaderPlayerView: View {
                 seekAction: store.seek,
                 setRate: store.setRate
             )
+            .layoutPriority(2)
+            .zIndex(2)
 
             CompanionStrip(
                 level: store.avatarLevel,
                 status: store.session.status,
                 selectedVoice: store.selectedVoice
             )
+            .layoutPriority(1)
+            .zIndex(2)
         }
         .padding(.horizontal, RCSpacing.l)
         .padding(.vertical, RCSpacing.l)
@@ -415,6 +420,7 @@ private struct FullScreenCaptionPanel: View {
                 .stroke(RCColor.separator.opacity(0.55), lineWidth: 0.5)
         }
         .animation(.easeInOut(duration: 0.24), value: normalizedRows.joined(separator: "|"))
+        .allowsHitTesting(false)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(normalizedRows.filter { !$0.isEmpty }.joined(separator: " "))
     }
