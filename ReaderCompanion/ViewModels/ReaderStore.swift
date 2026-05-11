@@ -74,6 +74,10 @@ final class ReaderStore: ObservableObject {
                 session.status = .idle
                 session.lastErrorMessage = nil
             }
+            if session.status == .paused {
+                session.status = .idle
+                session.lastErrorMessage = nil
+            }
             session.rate = 1.0
 
             try await persistence.saveSession(session)
@@ -286,7 +290,11 @@ final class ReaderStore: ObservableObject {
     }
 
     func resume() {
-        playback.resume()
+        if playback.canResume {
+            playback.resume()
+        } else {
+            play()
+        }
     }
 
     func stop() {

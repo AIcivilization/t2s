@@ -47,6 +47,13 @@ final class SpeechPlaybackController: NSObject, AVSpeechSynthesizerDelegate {
         sherpaTTS = SherpaTTSService()
     }
 
+    var canResume: Bool {
+        if useSherpa {
+            return audioPlayer != nil
+        }
+        return synthesizer.isPaused
+    }
+
     func start(
         paragraphs: [String],
         at index: Int,
