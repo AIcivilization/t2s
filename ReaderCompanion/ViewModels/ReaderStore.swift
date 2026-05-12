@@ -265,6 +265,10 @@ final class ReaderStore: ObservableObject {
         previewPlayer = nil
     }
 
+    func rescanSystemVoices() {
+        refreshSystemVoiceOptions()
+    }
+
     func assignSystemVoice(_ option: SystemSpeechVoiceOption, isMale: Bool) {
         let shouldRestartPlayback = session.status == .playing
 

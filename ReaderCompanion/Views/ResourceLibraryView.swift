@@ -158,20 +158,28 @@ struct ResourceLibraryView: View {
     private var voicesContent: some View {
         let chineseProfiles = VoiceProfile.builtInProfiles.filter { $0.modelVersion.contains("zf_") || $0.modelVersion.contains("zm_") }
         let englishProfiles = VoiceProfile.builtInProfiles.filter { $0.modelVersion.contains("af_") || $0.modelVersion.contains("am_") }
-        let mainlandVoices = mainlandSystemVoices
+        let systemVoices = chineseSystemVoices
 
         return List {
-            if !mainlandVoices.isEmpty {
+            if systemVoices.isEmpty {
                 Section {
-                    ForEach(mainlandVoices) { item in
+                    SystemVoiceDownloadHint(rescanAction: {
+                        store.rescanSystemVoices()
+                    })
+                } header: {
+                    Label("iPhone 系统中文声音", systemImage: "iphone.gen3.radiowaves.left.and.right")
+                }
+            } else {
+                Section {
+                    ForEach(systemVoices) { item in
                         SystemVoiceRow(
                             title: item.title,
                             option: item.option,
-                            isSelected: item.isMale
+                            isSelected: item.usesMaleSlot
                                 ? store.session.voiceProfileID == VoiceProfile.systemMale.id && store.session.systemMaleVoiceIdentifier == item.option.id
                                 : store.session.voiceProfileID == VoiceProfile.systemFemale.id && store.session.systemFemaleVoiceIdentifier == item.option.id,
                             selectAction: {
-                                store.assignSystemVoice(item.option, isMale: item.isMale)
+                                store.assignSystemVoice(item.option, isMale: item.usesMaleSlot)
                             },
                             previewAction: {
                                 store.previewSystemVoice(item.option)
@@ -182,9 +190,15 @@ struct ResourceLibraryView: View {
                         )
                     }
                 } header: {
-                    Label("中国大陆系统声音", systemImage: "iphone.gen3.radiowaves.left.and.right")
+                    Label("iPhone 系统中文声音", systemImage: "iphone.gen3.radiowaves.left.and.right")
                 } footer: {
-                    Text("使用 iOS 内置 zh-CN 声音，选中后正式朗读会直接走系统朗读。")
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("这里显示本机当前开放给 App 使用的中文系统声音。刚下载新声音后，如果没有出现，可以点重新扫描。")
+
+                        Button("重新扫描系统声音") {
+                            store.rescanSystemVoices()
+                        }
+                    }
                 }
             }
 
@@ -237,38 +251,62 @@ struct ResourceLibraryView: View {
         .listStyle(.insetGrouped)
     }
 
-    private var mainlandSystemVoices: [MainlandSystemVoice] {
-        let zhCN = store.systemVoiceOptions.filter { $0.language == "zh-CN" }
-        var voices: [MainlandSystemVoice] = []
-
-        if let female = preferredSystemVoice(from: zhCN, gender: "女声") {
-            voices.append(MainlandSystemVoice(title: "大陆中文女声", option: female, isMale: false))
+    private var chineseSystemVoices: [ChineseSystemVoice] {
+        store.systemVoiceOptions.map { option in
+            ChineseSystemVoice(option: option)
         }
-
-        if let male = preferredSystemVoice(from: zhCN, gender: "男声") {
-            voices.append(MainlandSystemVoice(title: "大陆中文男声", option: male, isMale: true))
-        }
-
-        return voices
-    }
-
-    private func preferredSystemVoice(from options: [SystemSpeechVoiceOption], gender: String) -> SystemSpeechVoiceOption? {
-        let genderMatches = options.filter { $0.genderLabel == gender }
-        guard !genderMatches.isEmpty else { return nil }
-
-        return genderMatches.first { $0.qualityLabel == "高质量" }
-            ?? genderMatches.first { $0.qualityLabel == "增强" }
-            ?? genderMatches.first
     }
 }
 
-private struct MainlandSystemVoice: Identifiable {
-    var title: String
+private struct ChineseSystemVoice: Identifiable {
     var option: SystemSpeechVoiceOption
-    var isMale: Bool
 
     var id: String {
-        "\(isMale ? "male" : "female")-\(option.id)"
+        option.id
+    }
+
+    var title: String {
+        switch option.language {
+        case "zh-CN":
+            "大陆中文 · \(option.name)"
+        case "zh-TW":
+            "台湾中文 · \(option.name)"
+        case "zh-HK":
+            "香港中文 · \(option.name)"
+        default:
+            "\(option.language) · \(option.name)"
+        }
+    }
+
+    var usesMaleSlot: Bool {
+        option.genderLabel == "男声"
+    }
+}
+
+private struct SystemVoiceDownloadHint: View {
+    let rescanAction: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("没有扫描到可用的中文系统声音", systemImage: "arrow.down.circle")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(RCColor.fgPrimary)
+
+            Text("请先把系统高质量声音下载下来：")
+                .font(.rcCaption)
+                .foregroundStyle(RCColor.fgSecondary)
+
+            Text("设置 → 辅助功能 → 朗读内容 → 声音 → 中文")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(RCColor.fgPrimary)
+                .lineLimit(nil)
+
+            Button("下载后重新扫描") {
+                rescanAction()
+            }
+            .buttonStyle(.borderedProminent)
+        }
+        .padding(.vertical, 6)
     }
 }
 
