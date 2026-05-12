@@ -158,10 +158,47 @@ struct ResourceLibraryView: View {
     private var voicesContent: some View {
         let chineseProfiles = VoiceProfile.builtInProfiles.filter { $0.modelVersion.contains("zf_") || $0.modelVersion.contains("zm_") }
         let englishProfiles = VoiceProfile.builtInProfiles.filter { $0.modelVersion.contains("af_") || $0.modelVersion.contains("am_") }
-        let systemVoices = chineseSystemVoices
+        let personalVoices = personalSystemVoices
+        let chineseVoices = chineseSystemVoices
+        let enhancedVoices = enhancedSystemVoices
 
         return List {
-            if systemVoices.isEmpty {
+            Section {
+                Button {
+                    store.requestPersonalVoiceAccess()
+                } label: {
+                    Label("允许使用个人声音并重新扫描", systemImage: "person.wave.2.fill")
+                }
+            } footer: {
+                Text("如果你在系统里创建了“个人声音”，需要先允许 App 使用。授权后，个人声音会出现在下面列表里。")
+            }
+
+            if !personalVoices.isEmpty {
+                Section {
+                    ForEach(personalVoices) { item in
+                        SystemVoiceRow(
+                            title: item.title,
+                            option: item.option,
+                            isSelected: item.usesMaleSlot
+                                ? store.session.voiceProfileID == VoiceProfile.systemMale.id && store.session.systemMaleVoiceIdentifier == item.option.id
+                                : store.session.voiceProfileID == VoiceProfile.systemFemale.id && store.session.systemFemaleVoiceIdentifier == item.option.id,
+                            selectAction: {
+                                store.assignSystemVoice(item.option, isMale: item.usesMaleSlot)
+                            },
+                            previewAction: {
+                                store.previewSystemVoice(item.option)
+                            },
+                            stopPreviewAction: {
+                                store.stopPreview()
+                            }
+                        )
+                    }
+                } header: {
+                    Label("个人声音", systemImage: "person.wave.2")
+                }
+            }
+
+            if chineseVoices.isEmpty {
                 Section {
                     SystemVoiceDownloadHint(rescanAction: {
                         store.rescanSystemVoices()
@@ -171,7 +208,7 @@ struct ResourceLibraryView: View {
                 }
             } else {
                 Section {
-                    ForEach(systemVoices) { item in
+                    ForEach(chineseVoices) { item in
                         SystemVoiceRow(
                             title: item.title,
                             option: item.option,
@@ -199,6 +236,33 @@ struct ResourceLibraryView: View {
                             store.rescanSystemVoices()
                         }
                     }
+                }
+            }
+
+            if !enhancedVoices.isEmpty {
+                Section {
+                    ForEach(enhancedVoices) { item in
+                        SystemVoiceRow(
+                            title: item.title,
+                            option: item.option,
+                            isSelected: item.usesMaleSlot
+                                ? store.session.voiceProfileID == VoiceProfile.systemMale.id && store.session.systemMaleVoiceIdentifier == item.option.id
+                                : store.session.voiceProfileID == VoiceProfile.systemFemale.id && store.session.systemFemaleVoiceIdentifier == item.option.id,
+                            selectAction: {
+                                store.assignSystemVoice(item.option, isMale: item.usesMaleSlot)
+                            },
+                            previewAction: {
+                                store.previewSystemVoice(item.option)
+                            },
+                            stopPreviewAction: {
+                                store.stopPreview()
+                            }
+                        )
+                    }
+                } header: {
+                    Label("全部增强/高质量系统声音", systemImage: "sparkles")
+                } footer: {
+                    Text("这里不按中文过滤，专门用来找系统已下载但语言标记不是 zh 的增强型声音。")
                 }
             }
 
@@ -252,9 +316,35 @@ struct ResourceLibraryView: View {
     }
 
     private var chineseSystemVoices: [ChineseSystemVoice] {
-        store.systemVoiceOptions.map { option in
-            ChineseSystemVoice(option: option)
-        }
+        store.systemVoiceOptions
+            .filter { option in
+                option.language.hasPrefix("zh")
+                    || option.language.localizedCaseInsensitiveContains("cmn")
+                    || option.language.localizedCaseInsensitiveContains("yue")
+            }
+            .map { option in
+                ChineseSystemVoice(option: option)
+            }
+    }
+
+    private var personalSystemVoices: [ChineseSystemVoice] {
+        store.systemVoiceOptions
+            .filter { $0.isPersonalVoice }
+            .map { option in
+                ChineseSystemVoice(option: option)
+            }
+    }
+
+    private var enhancedSystemVoices: [ChineseSystemVoice] {
+        let shownIDs = Set((personalSystemVoices + chineseSystemVoices).map(\.id))
+        return store.systemVoiceOptions
+            .filter { option in
+                !shownIDs.contains(option.id)
+                    && (option.qualityLabel == "高质量" || option.qualityLabel == "增强")
+            }
+            .map { option in
+                ChineseSystemVoice(option: option)
+            }
     }
 }
 
@@ -266,15 +356,19 @@ private struct ChineseSystemVoice: Identifiable {
     }
 
     var title: String {
+        if option.isPersonalVoice {
+            return "个人声音 · \(option.name)"
+        }
+
         switch option.language {
         case "zh-CN":
-            "大陆中文 · \(option.name)"
+            return "大陆中文 · \(option.name)"
         case "zh-TW":
-            "台湾中文 · \(option.name)"
+            return "台湾中文 · \(option.name)"
         case "zh-HK":
-            "香港中文 · \(option.name)"
+            return "香港中文 · \(option.name)"
         default:
-            "\(option.language) · \(option.name)"
+            return "\(option.language) · \(option.name)"
         }
     }
 

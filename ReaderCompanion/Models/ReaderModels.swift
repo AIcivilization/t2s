@@ -6,13 +6,24 @@ struct SystemSpeechVoiceOption: Identifiable, Hashable {
     var language: String
     var genderLabel: String
     var qualityLabel: String
+    var isPersonalVoice: Bool = false
+    var isNoveltyVoice: Bool = false
 
     var displayName: String {
         "\(name) · \(language)"
     }
 
     var detail: String {
-        "\(genderLabel) · \(qualityLabel)"
+        let traits = [
+            isPersonalVoice ? "个人声音" : nil,
+            isNoveltyVoice ? "趣味声音" : nil
+        ].compactMap { $0 }
+
+        if traits.isEmpty {
+            return "\(genderLabel) · \(qualityLabel)"
+        }
+
+        return "\(genderLabel) · \(qualityLabel) · \(traits.joined(separator: " · "))"
     }
 }
 

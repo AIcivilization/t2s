@@ -19,6 +19,7 @@ final class ReaderStore: ObservableObject {
     private let playback = SpeechPlaybackController()
     private let previewSynthesizer = AVSpeechSynthesizer()
     private var previewPlayer: AVAudioPlayer?
+    private var voiceChangeObserver: NSObjectProtocol?
 
     init() {
         playback.onStatusChange = { [weak self] status, message in
@@ -49,6 +50,18 @@ final class ReaderStore: ObservableObject {
             guard let self else { return }
             self.liveCaptionText = text
             self.liveCaptionOffset = offset
+        }
+
+        if #available(iOS 17.0, *) {
+            voiceChangeObserver = NotificationCenter.default.addObserver(
+                forName: AVSpeechSynthesizer.availableVoicesDidChangeNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in
+                    self?.refreshSystemVoiceOptions()
+                }
+            }
         }
     }
 
@@ -269,6 +282,19 @@ final class ReaderStore: ObservableObject {
         refreshSystemVoiceOptions()
     }
 
+    func requestPersonalVoiceAccess() {
+        if #available(iOS 17.0, *) {
+            AVSpeechSynthesizer.requestPersonalVoiceAuthorization { [weak self] status in
+                Task { @MainActor in
+                    self?.refreshSystemVoiceOptions()
+                    self?.userMessage = self?.personalVoiceAuthorizationMessage(for: status)
+                }
+            }
+        } else {
+            userMessage = "当前系统不支持个人声音授权。"
+        }
+    }
+
     func assignSystemVoice(_ option: SystemSpeechVoiceOption, isMale: Bool) {
         let shouldRestartPlayback = session.status == .playing
 
@@ -448,16 +474,16 @@ final class ReaderStore: ObservableObject {
 
     private func refreshSystemVoiceOptions() {
         systemVoiceOptions = AVSpeechSynthesisVoice.speechVoices()
-            .filter { voice in
-                voice.language.hasPrefix("zh")
-            }
             .map { voice in
-                SystemSpeechVoiceOption(
+                let traits = voiceTraits(for: voice)
+                return SystemSpeechVoiceOption(
                     id: voice.identifier,
                     name: voice.name,
                     language: voice.language,
                     genderLabel: genderLabel(for: voice.gender),
-                    qualityLabel: qualityLabel(for: voice.quality)
+                    qualityLabel: qualityLabel(for: voice.quality),
+                    isPersonalVoice: traits.isPersonal,
+                    isNoveltyVoice: traits.isNovelty
                 )
             }
             .sorted { lhs, rhs in
@@ -473,15 +499,28 @@ final class ReaderStore: ObservableObject {
 
     private func voiceSortKey(_ option: SystemSpeechVoiceOption) -> String {
         let languageRank: String
-        switch option.language {
-        case "zh-CN":
+        if option.isPersonalVoice {
             languageRank = "0"
-        case "zh-TW":
+        } else if option.language == "zh-CN" {
+            languageRank = "0"
+        } else if option.language == "zh-TW" {
             languageRank = "1"
-        case "zh-HK":
+        } else if option.language == "zh-HK" {
             languageRank = "2"
-        default:
+        } else if option.language.hasPrefix("zh") || option.language.localizedCaseInsensitiveContains("cmn") {
             languageRank = "3"
+        } else {
+            languageRank = "4"
+        }
+
+        let qualityRank: String
+        switch option.qualityLabel {
+        case "高质量":
+            qualityRank = "0"
+        case "增强":
+            qualityRank = "1"
+        default:
+            qualityRank = "2"
         }
 
         let roleRank: String
@@ -494,7 +533,18 @@ final class ReaderStore: ObservableObject {
             roleRank = "2"
         }
 
-        return "\(languageRank)-\(roleRank)-\(option.name)"
+        return "\(languageRank)-\(qualityRank)-\(roleRank)-\(option.name)"
+    }
+
+    private func voiceTraits(for voice: AVSpeechSynthesisVoice) -> (isPersonal: Bool, isNovelty: Bool) {
+        if #available(iOS 17.0, *) {
+            return (
+                voice.voiceTraits.contains(.isPersonalVoice),
+                voice.voiceTraits.contains(.isNoveltyVoice)
+            )
+        }
+
+        return (false, false)
     }
 
     private func genderLabel(for gender: AVSpeechSynthesisVoiceGender) -> String {
@@ -516,6 +566,21 @@ final class ReaderStore: ObservableObject {
             "增强"
         default:
             "默认"
+        }
+    }
+
+    private func personalVoiceAuthorizationMessage(for status: AVSpeechSynthesizer.PersonalVoiceAuthorizationStatus) -> String {
+        switch status {
+        case .authorized:
+            "已允许使用个人声音，音色列表已重新扫描。"
+        case .denied:
+            "没有获得个人声音权限。可到系统设置里允许本 App 使用个人声音。"
+        case .unsupported:
+            "当前设备或系统不支持个人声音。"
+        case .notDetermined:
+            "个人声音权限尚未确定。"
+        @unknown default:
+            "个人声音权限状态未知。"
         }
     }
 
