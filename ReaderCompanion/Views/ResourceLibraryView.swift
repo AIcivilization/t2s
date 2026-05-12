@@ -156,10 +156,7 @@ struct ResourceLibraryView: View {
     // MARK: - Voices Tab
 
     private var voicesContent: some View {
-        let chineseProfiles = VoiceProfile.builtInProfiles.filter { $0.modelVersion.contains("zf_") || $0.modelVersion.contains("zm_") }
-        let englishProfiles = VoiceProfile.builtInProfiles.filter { $0.modelVersion.contains("af_") || $0.modelVersion.contains("am_") }
         let personalVoices = personalSystemVoices
-        let chineseVoices = chineseSystemVoices
         let enhancedVoices = enhancedSystemVoices
 
         return List {
@@ -198,48 +195,15 @@ struct ResourceLibraryView: View {
                 }
             }
 
-            if chineseVoices.isEmpty {
+            if enhancedVoices.isEmpty {
                 Section {
-                    SystemVoiceDownloadHint(rescanAction: {
+                    EnhancedSystemVoiceHint(rescanAction: {
                         store.rescanSystemVoices()
                     })
                 } header: {
-                    Label("iPhone 系统中文声音", systemImage: "iphone.gen3.radiowaves.left.and.right")
+                    Label("全部增强/高质量系统声音", systemImage: "sparkles")
                 }
             } else {
-                Section {
-                    ForEach(chineseVoices) { item in
-                        SystemVoiceRow(
-                            title: item.title,
-                            option: item.option,
-                            isSelected: item.usesMaleSlot
-                                ? store.session.voiceProfileID == VoiceProfile.systemMale.id && store.session.systemMaleVoiceIdentifier == item.option.id
-                                : store.session.voiceProfileID == VoiceProfile.systemFemale.id && store.session.systemFemaleVoiceIdentifier == item.option.id,
-                            selectAction: {
-                                store.assignSystemVoice(item.option, isMale: item.usesMaleSlot)
-                            },
-                            previewAction: {
-                                store.previewSystemVoice(item.option)
-                            },
-                            stopPreviewAction: {
-                                store.stopPreview()
-                            }
-                        )
-                    }
-                } header: {
-                    Label("iPhone 系统中文声音", systemImage: "iphone.gen3.radiowaves.left.and.right")
-                } footer: {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("这里显示本机当前开放给 App 使用的中文系统声音。刚下载新声音后，如果没有出现，可以点重新扫描。")
-
-                        Button("重新扫描系统声音") {
-                            store.rescanSystemVoices()
-                        }
-                    }
-                }
-            }
-
-            if !enhancedVoices.isEmpty {
                 Section {
                     ForEach(enhancedVoices) { item in
                         SystemVoiceRow(
@@ -262,69 +226,17 @@ struct ResourceLibraryView: View {
                 } header: {
                     Label("全部增强/高质量系统声音", systemImage: "sparkles")
                 } footer: {
-                    Text("这里不按中文过滤，专门用来找系统已下载但语言标记不是 zh 的增强型声音。")
-                }
-            }
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("这里显示本机当前开放给 App 使用的增强/高质量系统声音，不再显示普通默认声音。")
 
-            Section {
-                ForEach(chineseProfiles) { profile in
-                    BuiltInVoiceRow(
-                        profile: profile,
-                        isSelected: store.session.voiceProfileID == profile.id,
-                        showsPreview: true,
-                        selectAction: {
-                            store.selectVoice(profile)
-                        },
-                        previewAction: {
-                            store.previewBuiltInVoice(profile)
-                        },
-                        stopPreviewAction: {
-                            store.stopPreview()
+                        Button("重新扫描系统声音") {
+                            store.rescanSystemVoices()
                         }
-                    )
+                    }
                 }
-            } header: {
-                Label("中文音色", systemImage: "waveform")
-            } footer: {
-                Text("Kokoro v1.1 本地合成引擎 · 支持中英文混读")
-            }
-
-            Section {
-                ForEach(englishProfiles) { profile in
-                    BuiltInVoiceRow(
-                        profile: profile,
-                        isSelected: store.session.voiceProfileID == profile.id,
-                        showsPreview: false,
-                        selectAction: {
-                            store.selectVoice(profile)
-                        },
-                        previewAction: {
-                            store.previewBuiltInVoice(profile)
-                        },
-                        stopPreviewAction: {
-                            store.stopPreview()
-                        }
-                    )
-                }
-            } header: {
-                Label("英文音色", systemImage: "globe.americas.fill")
-            } footer: {
-                Text("适合英文书籍朗读，也可用于中英混读。")
             }
         }
         .listStyle(.insetGrouped)
-    }
-
-    private var chineseSystemVoices: [ChineseSystemVoice] {
-        store.systemVoiceOptions
-            .filter { option in
-                option.language.hasPrefix("zh")
-                    || option.language.localizedCaseInsensitiveContains("cmn")
-                    || option.language.localizedCaseInsensitiveContains("yue")
-            }
-            .map { option in
-                ChineseSystemVoice(option: option)
-            }
     }
 
     private var personalSystemVoices: [ChineseSystemVoice] {
@@ -336,7 +248,7 @@ struct ResourceLibraryView: View {
     }
 
     private var enhancedSystemVoices: [ChineseSystemVoice] {
-        let shownIDs = Set((personalSystemVoices + chineseSystemVoices).map(\.id))
+        let shownIDs = Set(personalSystemVoices.map(\.id))
         return store.systemVoiceOptions
             .filter { option in
                 !shownIDs.contains(option.id)
@@ -377,12 +289,12 @@ private struct ChineseSystemVoice: Identifiable {
     }
 }
 
-private struct SystemVoiceDownloadHint: View {
+private struct EnhancedSystemVoiceHint: View {
     let rescanAction: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("没有扫描到可用的中文系统声音", systemImage: "arrow.down.circle")
+            Label("没有扫描到增强/高质量系统声音", systemImage: "arrow.down.circle")
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(RCColor.fgPrimary)
 
@@ -452,94 +364,6 @@ private struct ResourceDocumentRow: View {
                 Image(systemName: "checkmark.circle.fill")
                     .foregroundStyle(RCColor.accent)
                     .font(.system(size: 18))
-            }
-        }
-        .padding(.vertical, 4)
-    }
-}
-
-// MARK: - Built-in Voice Row
-
-private struct BuiltInVoiceRow: View {
-    let profile: VoiceProfile
-    let isSelected: Bool
-    let showsPreview: Bool
-    let selectAction: () -> Void
-    let previewAction: () -> Void
-    let stopPreviewAction: () -> Void
-
-    private var isFemale: Bool {
-        profile.modelVersion.contains("zf_") || profile.modelVersion.contains("af_") || profile.modelVersion.contains("bf_")
-    }
-
-    private var speakerCode: String {
-        // Extract code like "zf_xiaobei" from "kokoro-v1.1-zf_xiaobei"
-        profile.modelVersion.replacingOccurrences(of: "kokoro-v1.1-", with: "")
-    }
-
-    var body: some View {
-        HStack(spacing: RCSpacing.m) {
-            Button(action: selectAction) {
-                HStack(spacing: RCSpacing.m) {
-                    Image(systemName: isFemale ? "person.crop.circle.fill" : "person.crop.circle")
-                        .font(.system(size: 28))
-                        .foregroundStyle(isSelected ? RCColor.accent : RCColor.fgSecondary)
-                        .frame(width: 36, height: 36)
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 6) {
-                            Text(profile.name)
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(RCColor.fgPrimary)
-
-                            Text("Kokoro")
-                                .font(.system(size: 10, weight: .medium, design: .rounded))
-                                .foregroundStyle(RCColor.accent)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(RCColor.accentMuted, in: Capsule())
-                        }
-
-                        Text(speakerCode)
-                            .font(.rcCaption)
-                            .foregroundStyle(RCColor.fgSecondary)
-                    }
-
-                    Spacer()
-
-                    if isSelected {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(RCColor.accent)
-                            .font(.system(size: 20))
-                    } else {
-                        Circle()
-                            .strokeBorder(RCColor.fgTertiary, lineWidth: 1.5)
-                            .frame(width: 20, height: 20)
-                    }
-                }
-            }
-            .buttonStyle(.plain)
-
-            if showsPreview {
-                HStack(spacing: 2) {
-                    Button(action: previewAction) {
-                        Image(systemName: "play.circle.fill")
-                            .font(.system(size: 24))
-                            .foregroundStyle(RCColor.accent)
-                            .frame(width: 32, height: 36)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("试听\(profile.name)")
-
-                    Button(action: stopPreviewAction) {
-                        Image(systemName: "stop.circle.fill")
-                            .font(.system(size: 24))
-                            .foregroundStyle(RCColor.fgSecondary)
-                            .frame(width: 32, height: 36)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("停止试听\(profile.name)")
-                }
             }
         }
         .padding(.vertical, 4)

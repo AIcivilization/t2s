@@ -78,6 +78,9 @@ final class ReaderStore: ObservableObject {
             if selectedVoiceIDIsMissing {
                 session.voiceProfileID = VoiceProfile.systemFemale.id
             }
+            if selectedVoice.kokoroSpeakerId != nil {
+                session.voiceProfileID = VoiceProfile.systemFemale.id
+            }
 
             if session.currentDocumentID == nil {
                 session.currentDocumentID = documents.first?.id
